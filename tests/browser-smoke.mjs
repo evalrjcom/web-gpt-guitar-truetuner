@@ -15,12 +15,12 @@ try{
  await page.locator('#stopInput').click();assert.equal(await page.locator('#vocalCents').textContent(),'— ¢');
  await page.locator('#referenceFile').setInputFiles(fixture);await page.waitForFunction(()=>document.querySelector('#refRange').textContent.includes('A4'),{},{timeout:30000});
  const choose=page.waitForEvent('filechooser');await page.locator('#audioFile').click();await (await choose).setFiles(fixture);
- const audio=page.locator('#filePlayer audio');await audio.waitFor();await page.locator('#filePlay').click();
+ const audio=page.locator('#filePlayer audio');await audio.waitFor({state:'attached'});await page.locator('#filePlay').click();
  await page.waitForFunction(()=>document.querySelector('#vocalNote').textContent==='A4',{},{timeout:20000});
  await page.waitForTimeout(1400);assert.notEqual(await page.locator('#stereoLR').textContent(),'Mono / unknown');assert.match(await page.locator('#vocalCents').textContent(),/^[+-]?[0-9]+\.[0-9] ¢$/);
- await audio.evaluate(e=>e.pause());await page.waitForFunction(()=>document.querySelector('#vocalCents').textContent==='— ¢');
+ await page.locator('#filePlay').click();await page.waitForFunction(()=>document.querySelector('#vocalCents').textContent==='— ¢');
  await page.locator('#matchMelody').click();assert.notEqual(await page.locator('#matchPitch').textContent(),'—');
- await audio.evaluate(e=>{e.currentTime=2;});await page.locator('#filePlay').click();
+ if(await page.locator('#fileSeek').isVisible()){await page.locator('#fileSeek').fill('2');}else await audio.evaluate(e=>{e.currentTime=2;});await page.locator('#filePlay').click();
  await page.waitForFunction(()=>document.querySelector('#vocalNote').textContent==='A4',{},{timeout:15000});
  await page.locator('[data-mode=engineering]').click();await page.locator('#harmonics').uncheck();
  await page.waitForFunction(()=>document.querySelector('#loudI').textContent!=='—',{},{timeout:15000});

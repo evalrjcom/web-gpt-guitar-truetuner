@@ -187,23 +187,45 @@ $('audioFile').onchange=async()=>{
   const play=document.createElement('button');play.textContent='Play / analyze';play.id='filePlay';play.disabled=true;
   $('filePlayer').append(name,play,player);$('filePlayer').hidden=false;
   const active=()=>id===session&&fileAudio===player;
-  function startPlayback(){if(!active())return;const res=ctx?.state==='suspended'?ctx.resume():Promise.resolve();const p=player.play();res.catch(()=>{});p.catch(()=>{if(active())connection('Press Play / analyze to start audio');});}
-  play.onclick=()=>{if(player.paused)startPlayback();else player.pause();};
+  let wav=null,silent=false,silentPlaying=false,silentT=0,silentStart=0,mediaFailed=false;
+  const seek=document.createElement('input');seek.type='range';seek.min='0';seek.step='.01';seek.value='0';seek.hidden=true;seek.setAttribute('aria-label','Silent analysis position');seek.id='fileSeek';
+  $('filePlayer').append(seek);
+  const time=()=>silent?Math.min(wav.duration,silentT+(silentPlaying?(performance.now()-silentStart)/1000:0)):player.currentTime;
+  function useSilent(){
+   if(!active()||!wav)return;
+   // AUDIT: native playback can fail independently of valid PCM (headless
+   // Firefox or unavailable output device). Preserve analysis, never imply sound.
+   if(!silent){silentT=Math.min(wav.duration,Number.isFinite(player.currentTime)?player.currentTime:0);silent=true;player.pause();player.hidden=true;seek.hidden=false;seek.max=String(wav.duration);seek.value=String(silentT);clearCurrent();}
+   connection('Silent WAV analysis · audio playback unavailable');
+  }
+  seek.oninput=()=>{if(!silent)return;silentT=Number(seek.value);silentStart=performance.now();clearCurrent();clearTake();};
+
+  let parsed=false,playRequested=false;
+  function startPlayback(){if(!active())return;playRequested=true;const res=ctx?.state==='suspended'?ctx.resume():Promise.resolve();const p=player.play();res.catch(()=>{});p.catch(()=>{if(active()&&wav&&mediaFailed){useSilent();if(!silentPlaying){silentStart=performance.now();silentPlaying=true;play.textContent='Pause analysis';connection('Silent WAV analysis · no audio output',true);}}else if(active())connection('Press Play / analyze to start audio');});}
+  play.onclick=()=>{
+   if(silent){if(silentPlaying){silentT=time();silentPlaying=false;clearCurrent();play.textContent='Play / analyze';connection('Silent analysis paused');}
+    else{if(silentT>=wav.duration)silentT=0;silentStart=performance.now();silentPlaying=true;play.textContent='Pause analysis';connection('Silent WAV analysis · no audio output',true);}return;}
+   if(player.paused)startPlayback();else player.pause();
+  };
   player.addEventListener('pointerdown',()=>{if(active()&&ctx?.state==='suspended')ctx.resume().catch(()=>{});});
   player.addEventListener('keydown',()=>{if(active()&&ctx?.state==='suspended')ctx.resume().catch(()=>{});});
-  player.onplay=()=>{if(active()){if(ctx?.state==='suspended')ctx.resume().catch(()=>{});play.textContent='Pause analysis';connection('Playing audio file',true);}};
-  player.onpause=()=>{if(active()){clearCurrent();play.textContent='Play / analyze';connection('Audio paused');}};
-  player.onended=()=>{if(active()){clearCurrent();play.textContent='Play / analyze';connection('Audio finished');}};
-  player.onerror=()=>{if(active()){stop();connection('Unable to decode this audio file');}};
+  player.onplay=()=>{if(active()&&!silent){if(ctx?.state==='suspended')ctx.resume().catch(()=>{});play.textContent='Pause analysis';connection('Playing audio file',true);}};
+  player.onpause=()=>{if(active()&&!silent){clearCurrent();play.textContent='Play / analyze';connection('Audio paused');}};
+  player.onended=()=>{if(active()&&!silent){clearCurrent();play.textContent='Play / analyze';connection('Audio finished');}};
+  player.onerror=()=>{if(active()){
+   mediaFailed=true;
+   if(wav){const wasPlaying=play.textContent==='Pause analysis'||playRequested;useSilent();if(wasPlaying&&!silentPlaying){silentStart=performance.now();silentPlaying=true;play.textContent='Pause analysis';connection('Silent WAV analysis · no audio output',true);}}
+   else if(parsed){const reason=player.error?.message;stop();connection('Unable to play audio'+(reason?' · '+reason:''));}
+  }};
   player.onseeking=()=>{if(active()){clearCurrent();clearTake();}};
-  const wav=await openWav(file);if(!active())return;
+  wav=await openWav(file);parsed=true;if(!active())return;if(mediaFailed&&wav)useSilent();else if(mediaFailed)throw Error('Browser cannot play this audio format.');
   setupWorker();
   if(wav){
    const n=frameSizeForRate(wav.sampleRate);let reading=false,previous=-1;
    timer=setInterval(async()=>{
-    if(!active()||reading||player.paused||player.ended||player.seeking)return;
-    const t=player.currentTime;if(t===previous)return;previous=t;reading=true;const epoch=meterEpoch;
-    try{const x=await wavFrame(wav,t,n);if(active()&&epoch===meterEpoch&&!player.paused&&!player.seeking&&!player.ended)send(x.frame,x.sr,x.t,id,x.left,x.right);}
+    if(!active()||reading||(silent?!silentPlaying:player.paused||player.ended||player.seeking))return;
+    const t=time();if(silent){seek.value=String(t);if(t>=wav.duration){silentPlaying=false;silentT=wav.duration;clearCurrent();play.textContent='Play / analyze';connection('Silent analysis finished');return;}}if(t===previous)return;previous=t;reading=true;const epoch=meterEpoch;
+    try{const x=await wavFrame(wav,t,n);if(active()&&epoch===meterEpoch&&(silent?silentPlaying:!player.paused&&!player.seeking&&!player.ended))send(x.frame,x.sr,x.t,id,x.left,x.right);}
     catch{if(active()){stop();connection('Unable to read WAV samples');}}finally{reading=false;}
    },45);
   }else{
@@ -221,7 +243,7 @@ $('audioFile').onchange=async()=>{
     node.port.onmessage=({data})=>{if(active()&&data.epoch===captureEpoch&&!player.paused&&!player.ended&&!player.seeking){lastWorklet=performance.now();send(data.frame,data.sr,data.t,id,data.left,data.right);}};source.connect(node);node.connect(muted);
    }catch{if(!active())return;node=analyser;}
   }
-  if(!active())return;play.disabled=false;connection('Ready · Play / analyze');
+  if(!active())return;play.disabled=false;connection(silent?'Ready · silent WAV analysis':'Ready · Play / analyze');
  }catch(e){if(id===session){stop();connection(e.message||'Audio could not be opened');}}
 };
 function stopTone(){
