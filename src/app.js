@@ -108,7 +108,7 @@ function clearCurrent(){
  // AUDIT: invalidate queued frames as soon as playback stops or seeks.
  gate.invalidate();tracker.reset();latest=null;lastString=-1;idle();highlight();clearLiveStudio();resetLab(true);meterEpoch++;
 }
-function stop(){
+function stop(preserveTake=true){
  // AUDIT: synchronous ownership transfer before asynchronous context close.
  session=gate.restart();mode='off';clearInterval(timer);timer=undefined;
  if(fileAudio){fileAudio.onplay=fileAudio.onpause=fileAudio.onended=fileAudio.onerror=fileAudio.onseeking=null;fileAudio.pause();fileAudio.removeAttribute('src');fileAudio.load();fileAudio=null;}
@@ -118,7 +118,7 @@ function stop(){
  for(const n of [source,node,muted])try{n?.disconnect();}catch{}
  stream?.getTracks().forEach(t=>t.stop());stream=null;source=node=muted=null;
  stopTone();const closing=ctx;ctx=null;if(closing&&closing.state!=='closed')closing.close().catch(()=>{});
- tracker.reset();resetStudio();resetLab();meterEpoch++;latest=null;history=[];done.clear();idle();lastString=-1;highlight();connection('Microphone off');$('mic').textContent='Enable microphone';$('demo').textContent='Try simulated pluck';
+ tracker.reset();resetStudio();resetLab(preserveTake!==false);meterEpoch++;latest=null;history=[];done.clear();idle();lastString=-1;highlight();connection('Microphone off');$('mic').textContent='Enable microphone';$('demo').textContent='Try simulated pluck';
 }
 function setupWorker(){
  try{
@@ -128,7 +128,7 @@ function setupWorker(){
  }catch{worker=null;}
 }
 async function startMic(){
- stop();const id=session;mode='starting';$('mic').textContent='Cancel';connection('Requesting microphone…');
+ stop(false);const id=session;mode='starting';$('mic').textContent='Cancel';connection('Requesting microphone…');
  try{
   if(!navigator.mediaDevices?.getUserMedia)throw Error('Microphone requires HTTPS or localhost.');
   const audio={echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:{ideal:2}};if($('device').value)audio.deviceId={exact:$('device').value};
@@ -151,7 +151,7 @@ async function startMic(){
 $('mic').onclick=()=>mode==='mic'||mode==='starting'?stop():startMic();
 $('device').onchange=()=>{if(mode==='mic')startMic();};
 async function startDemo(){
- if(mode==='demo'){stop();return;}stop();const id=session;mode='demo';setupWorker();$('stopInput').hidden=false;$('studioDemo').textContent='Stop demo';connection('Simulated signal · no microphone',true);$('demo').textContent='Stop simulated pluck';
+ if(mode==='demo'){stop();return;}stop(false);const id=session;mode='demo';setupWorker();$('stopInput').hidden=false;$('studioDemo').textContent='Stop demo';connection('Simulated signal · no microphone',true);$('demo').textContent='Stop simulated pluck';
  const sr=48000,start=performance.now()/1000;
  timer=setInterval(()=>{
   if(id!==session)return;
@@ -172,7 +172,7 @@ async function startDemo(){
 }
 $('demo').onclick=startDemo;$('studioDemo').onclick=startDemo;$('stopInput').onclick=stop;
 $('audioFile').onchange=async()=>{
- const file=$('audioFile').files[0];if(!file)return;stop();const id=session;mode='file';$('stopInput').hidden=false;connection('Opening audio…');
+ const file=$('audioFile').files[0];if(!file)return;stop(false);const id=session;mode='file';$('stopInput').hidden=false;connection('Opening audio…');
  try{
   const AC=window.AudioContext||window.webkitAudioContext;if(!AC)throw Error('Web Audio unavailable.');
   ctx=new AC();await ctx.resume();if(id!==session)return;

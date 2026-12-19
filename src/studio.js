@@ -1,4 +1,4 @@
-import {setReferencePitch} from './lab.js';
+import {setReferencePitch,clearTake} from './lab.js';
 import {estimateForMode, note, cents, frequency} from './dsp.js';
 import {frameSizeForRate} from './capture.js';
 import {checkReferenceDuration,readWavPrefix} from './reference.js';
@@ -33,7 +33,7 @@ export function initStudio(onModeChange=()=>{}){
  for(let i=0;i<12;i++)$('key').append(new Option(note(60+i).replace(/4$/,''),i));
  for(let i=36;i<=84;i++)$('vocalTarget').append(new Option(note(i),i));
  for(const id of ['key','scale','vocalTarget','vocalTolerance'])$(id).onchange=resetVoice;
- $('vocalClear').onclick=resetVoice;
+ $('vocalClear').onclick=()=>{resetVoice();clearTake();};
  $('freeze').onclick=()=>{frozen=!frozen;$('freeze').textContent=frozen?'Resume':'Freeze';$('freeze').setAttribute('aria-pressed',String(frozen));};
  $('resetPeaks').onclick=()=>held=null;
  $('resetMeter').onclick=()=>{peakHold=-160;clipped=false;updateMeters();};
