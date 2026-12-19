@@ -1,7 +1,10 @@
 import {cents,frequency,note,targets,tunings,sweeteners,estimate,PluckTracker} from './dsp.js';
+import {spectrum} from './spectrum.js';
+import {initStudio,acceptStudio,resetStudio,drawStudio,getView} from './studio.js';
 const $=id=>document.getElementById(id), clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const fmt=v=>Number.isFinite(v)?(v>=0?'+':'')+v.toFixed(1)+' ¢':'—';
 let offsets=[...sweeteners.equal], selection='auto', lastString=-1, done=new Set(), history=[], tracker=new PluckTracker();
+let fileAudio,fileUrl;
 let ctx,stream,source,node,muted,worker,timer,osc,toneGain,session=0,busy=false,mode='off',latest=null,phase=0,lastDraw=0,strobeError=NaN,strobeFreq=0;
 const a=()=>clamp(Number($('reference').value)||440,400,480);
 const capo=()=>clamp(Math.round(Number($('capo').value)||0),0,12);
@@ -73,18 +76,22 @@ function accept(r,t){
 function send(frame,sr,t,id){
  if(busy||id!==session)return;busy=true;
  if(worker)worker.postMessage({frame,sr,t,id},[frame.buffer]);
- else{try{accept(estimate(frame,sr),t);}finally{busy=false;}}
+ else{try{receive(estimate(frame,sr),spectrum(frame,sr),t);}finally{busy=false;}}
+}
+function receive(result,spectral,t){
+ accept(result,t);acceptStudio(spectral,result?{...result,hz:result.hz*(1+clock()/1e6)}:null,t,a());
 }
 async function stop(){
- session++;mode='off';clearInterval(timer);timer=undefined;busy=false;
+ session++;mode='off';clearInterval(timer);
+ if(fileAudio){fileAudio.pause();fileAudio.removeAttribute('src');fileAudio.load();fileAudio=null;}if(fileUrl){URL.revokeObjectURL(fileUrl);fileUrl=null;}$('filePlayer').hidden=true;$('filePlayer').replaceChildren();$('audioFile').value='';$('stopInput').hidden=true;$('studioDemo').textContent='Try demo';timer=undefined;busy=false;
  if(worker){worker.terminate();worker=null;}
  try{source?.disconnect();node?.disconnect();muted?.disconnect();}catch{}
  stream?.getTracks().forEach(t=>t.stop());stream=null;source=node=muted=null;
  stopTone();if(ctx){const closing=ctx;ctx=null;try{await closing.close();}catch{}}
- tracker.reset();idle();lastString=-1;highlight();connection('Microphone off');$('mic').textContent='Enable microphone';$('demo').textContent='Try simulated pluck';
+ tracker.reset();resetStudio();idle();lastString=-1;highlight();connection('Microphone off');$('mic').textContent='Enable microphone';$('demo').textContent='Try simulated pluck';
 }
 function setupWorker(){
- try{worker=new Worker(new URL('./worker.js',import.meta.url),{type:'module'});worker.onmessage=({data})=>{if(data.id===session){busy=false;accept(data.result,data.t);}};worker.onerror=()=>{worker?.terminate();worker=null;busy=false;};}catch{worker=null;}
+ try{worker=new Worker(new URL('./worker.js',import.meta.url),{type:'module'});worker.onmessage=({data})=>{if(data.id===session){busy=false;receive(data.result,data.spectral,data.t);}};worker.onerror=()=>{worker?.terminate();worker=null;busy=false;};}catch{worker=null;}
 }
 async function startMic(){
  await stop();const id=++session;mode='starting';$('mic').textContent='Cancel';connection('Requesting microphone…');
@@ -99,25 +106,50 @@ async function startMic(){
    await ctx.audioWorklet.addModule(new URL('./processor.js',import.meta.url));if(id!==session)return;
    node=new AudioWorkletNode(ctx,'capture-input');node.port.onmessage=({data})=>send(data.frame,data.sr,data.t,id);source.connect(node);node.connect(muted);
   }catch(e){if(id!==session)return;node=ctx.createAnalyser();node.fftSize=8192;source.connect(node);node.connect(muted);timer=setInterval(()=>{if(id!==session||busy)return;const frame=new Float32Array(8192);node.getFloatTimeDomainData(frame);send(frame,ctx.sampleRate,ctx.currentTime,id);},55);}
-  mode='mic';$('mic').textContent='Stop microphone';connection('Listening · '+(ctx.sampleRate/1000).toFixed(1)+' kHz',true);
+  mode='mic';$('stopInput').hidden=false;$('mic').textContent='Stop microphone';connection('Listening · '+(ctx.sampleRate/1000).toFixed(1)+' kHz',true);
   stream.getAudioTracks()[0].addEventListener('ended',()=>{if(id===session)stop();});
   try{const devices=await navigator.mediaDevices.enumerateDevices();if(id!==session)return;const selected=$('device').value;$('device').replaceChildren(new Option('Default microphone',''));devices.filter(d=>d.kind==='audioinput').forEach((d,i)=>$('device').append(new Option(d.label||'Input '+(i+1),d.deviceId)));$('device').value=selected;}catch{}
  }catch(e){if(id!==session)return;await stop();connection(e.name==='NotAllowedError'?'Microphone permission denied':e.message||'Audio input unavailable');}
 }
 $('mic').onclick=()=>mode==='mic'||mode==='starting'?stop():startMic();
 $('device').onchange=()=>{if(mode==='mic')startMic();};
-$('demo').onclick=async()=>{
- if(mode==='demo'){await stop();return;}await stop();const id=++session;mode='demo';setupWorker();connection('Simulated signal · no microphone',true);$('demo').textContent='Stop simulated pluck';
+async function startDemo(){
+ if(mode==='demo'){await stop();return;}await stop();const id=++session;mode='demo';setupWorker();$('stopInput').hidden=false;$('studioDemo').textContent='Stop demo';connection('Simulated signal · no microphone',true);$('demo').textContent='Stop simulated pluck';
  const sr=48000,start=performance.now()/1000;
  timer=setInterval(()=>{
   if(id!==session||busy)return;
-  const t=performance.now()/1000-start,age=t%3.2,ts=getTargets(),target=ts[Number.isInteger(selection)?selection:Math.min(3,ts.length-1)],f=target.hz*2**(-.6/1200);
+  const t=performance.now()/1000-start,age=t%3.2,ts=getTargets(),target=ts[Number.isInteger(selection)?selection:Math.min(3,ts.length-1)],f=target.hz*2**(-.6/1200),view=getView();
   const frame=Float32Array.from({length:8192},(_,i)=>{
-   const u=age-(8192-i)/sr;if(u<0||u>2.65)return 0;
+   const u=age-(8192-i)/sr;
+   if(view==='vocal'){
+    const v=t-(8192-i)/sr,base=frequency(69,a()),rate=5,delta=base*(2**(28/1200)-1);
+    const p=2*Math.PI*base*v-delta/rate*Math.cos(2*Math.PI*rate*v);
+    return .23*(Math.sin(p)+.44*Math.sin(2*p)+.19*Math.sin(3*p)+.11*Math.sin(5*p));
+   }
+   if(view==='engineering'){const z=t-(8192-i)/sr;return .22*Math.sin(2*Math.PI*75*z)+.13*Math.sin(2*Math.PI*350*z)+.12*Math.sin(2*Math.PI*1000*z)+.065*Math.sin(2*Math.PI*3700*z)+.04*Math.sin(2*Math.PI*8500*z);}
+   if(u<0||u>2.65)return 0;
    const p=2*Math.PI*f*(u+.0035*.17*(1-Math.exp(-u/.17)));
    return .26*Math.exp(-u/1.0)*(Math.sin(p)+.42*Math.sin(2*p)+.24*Math.sin(3*p));
   });send(frame,sr,t,id);
  },55);
+}
+$('demo').onclick=startDemo;$('studioDemo').onclick=startDemo;$('stopInput').onclick=stop;
+$('audioFile').onchange=async()=>{
+ const file=$('audioFile').files[0];if(!file)return;await stop();const id=++session;mode='file';$('stopInput').hidden=false;connection('Opening audio…');
+ try{
+  const AC=window.AudioContext||window.webkitAudioContext;if(!AC)throw Error('Web Audio unavailable.');
+  ctx=new AC();await ctx.resume();if(id!==session)return;
+  fileUrl=URL.createObjectURL(file);fileAudio=new Audio(fileUrl);fileAudio.controls=true;fileAudio.preload='metadata';fileAudio.volume=1;
+  const name=document.createElement('span');name.textContent=file.name;$('filePlayer').append(name,fileAudio);$('filePlayer').hidden=false;
+  source=ctx.createMediaElementSource(fileAudio);source.connect(ctx.destination);
+  node=ctx.createAnalyser();node.fftSize=8192;source.connect(node);muted=ctx.createGain();muted.gain.value=0;node.connect(muted);muted.connect(ctx.destination);
+  setupWorker();timer=setInterval(()=>{if(id!==session||busy||fileAudio.paused||fileAudio.ended)return;const frame=new Float32Array(8192);node.getFloatTimeDomainData(frame);send(frame,ctx.sampleRate,ctx.currentTime,id);},55);
+  fileAudio.onplay=()=>connection('Playing audio file · '+(ctx.sampleRate/1000).toFixed(1)+' kHz',true);
+  fileAudio.onpause=()=>{if(id===session)connection('Audio paused');};
+  fileAudio.onended=()=>{if(id===session)connection('Audio finished');};
+  fileAudio.onerror=()=>{if(id===session)connection('Unable to decode this audio file');};
+  try{await fileAudio.play();}catch{if(id===session)connection('Press play to analyze audio');}
+ }catch(e){if(id===session){await stop();connection(e.message||'Audio could not be opened');}}
 };
 function stopTone(){if(osc){try{osc.stop();osc.disconnect();toneGain?.disconnect();}catch{}osc=null;toneGain=null;}$('tone').textContent='Play reference tone';}
 $('tone').onclick=async()=>{
@@ -148,7 +180,7 @@ function draw(now){
  const max=Math.max(5,...history.map(p=>Math.abs(p.error)));const range=Math.min(1200,max);
  for(const v of [-range,0,range]){const y=g.h/2-v/range*(g.h/2-14);g.c.strokeStyle=v===0?'#649785':'#34434e';g.c.beginPath();g.c.moveTo(35,y);g.c.lineTo(g.w,y);g.c.stroke();g.c.fillStyle='#a1b0bb';g.c.font='10px system-ui';g.c.fillText(v.toFixed(0)+'¢',0,y+3);}
  let prev=null;for(const p of history){const x=35+(1-(nowMs-p.time)/6000)*(g.w-35),y=g.h/2-clamp(p.error/range,-1,1)*(g.h/2-14);g.c.strokeStyle=p.stage==='Attack'?'#f9bc78':'#7cf0c6';g.c.fillStyle=g.c.strokeStyle;if(prev&&p.time-prev.time<250){g.c.beginPath();g.c.moveTo(prev.x,prev.y);g.c.lineTo(x,y);g.c.stroke();}g.c.fillRect(x-1,y-1,2,2);prev={x,y,time:p.time};}
- requestAnimationFrame(draw);
+ drawStudio(now);requestAnimationFrame(draw);
 }
 window.addEventListener('pagehide',()=>{stop();});
-renderStrings();renderOffsets();idle();requestAnimationFrame(draw);
+initStudio();renderStrings();renderOffsets();idle();requestAnimationFrame(draw);

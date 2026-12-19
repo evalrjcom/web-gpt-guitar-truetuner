@@ -25,3 +25,15 @@ Open the GitHub Pages site over HTTPS; grant microphone permission. Local develo
 
 ## Pages
 Enable Pages in the repository settings using GitHub Actions as the source, then run the Deploy workflow. Alternatively choose deployment from the main branch, root folder. No backend or third-party scripts are needed.
+
+## Studio edition v1.1.0
+- Three workspaces: Guitar Tuner, Vocal Studio, Sound Engineering. Select **Enable microphone**, **Open audio**, or **Try demo**; demo is synthetic and requires no permission.
+- Real-time 8192-point single-sided Hann FFT in the DSP worker, logarithmic spectrum, frequency range selection, peak hold, freeze, harmonic markers, live waveform, rolling spectrogram, dominant frequency and spectral centroid.
+- Sample peak and RMS in dBFS, crest factor, peak hold and clipping indicator. These are mono digital sample measurements, not true peak, LUFS, SPL, calibrated loudness, or a substitute for a professional stereo mastering meter.
+- Vocal mode: chromatic/major/minor scale or explicit fixed-note target, live pitch contour, observed range, mean absolute cent error, voiced-frame accuracy within the chosen tolerance, approximate vibrato rate and depth. No judgment of artistic vocal quality; mixed tracks may not provide reliable fundamental estimates.
+- Local audio file playback/analysis and a separate reference upload. Comparison computes average energy from up to 90 sampled FFT windows in the first 30 seconds, ignoring near-silent frames, then displays spectral curve, relative frequency-band power, live versus reference percentage-point difference, reference RMS, and approximate monophonic reference pitch range. Relative-level view normalizes each spectrum to its own maximum bin. No celebrity datasets, identity inference, or melody/time alignment.
+- Audio stays in the browser. The app supports only formats the browser can decode. Use isolated vocal tracks for meaningful pitch comparisons; reference profile is a sampled summary rather than a complete integrated measurement.
+
+### Additional research
+- MDN AnalyserNode frequency bin relationships: https://developer.mozilla.org/en-US/docs/Web/API/AnalyserNode/frequencyBinCount
+- UCSD, Physics of Music — The Voice: https://msp.ucsd.edu/syllabi/170.13f/course-notes/node5.html

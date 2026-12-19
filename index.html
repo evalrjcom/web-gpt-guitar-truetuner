@@ -7,10 +7,12 @@
 <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-<header><a class="brand" href="./"><span class="mark">≋</span> TRUE<span>TUNER</span></a><span class="header-detail">PRECISION GUITAR TUNER</span><button id="mic" class="primary">Enable microphone</button></header>
+<header><a class="brand" href="./"><span class="mark">≋</span> TRUE<span>TUNER</span></a><span class="header-detail">STUDIO AUDIO WORKSTATION</span><button id="mic" class="primary">Enable microphone</button></header>
 <main>
-<section class="hero"><div><p class="eyebrow">INSTRUMENT WORKBENCH</p><h1>Find the true center.</h1><p>Phase-refined pitch detection for the way strings actually vibrate.</p></div><div class="connection"><span id="lamp"></span><span id="status" role="status">Microphone off</span></div></section>
-<div class="layout">
+<section class="hero"><div><h1>TrueTuner Studio</h1><p>Tune instruments, analyze vocals and inspect your sound in real time.</p></div><div class="connection"><span id="lamp"></span><span id="status" role="status">Microphone off</span></div></section>
+<nav class="studio-toolbar" aria-label="Studio mode"><div class="tabs"><button class="tab selected" data-mode="guitar">Guitar tuner</button><button class="tab" data-mode="vocal">Vocal studio</button><button class="tab" data-mode="engineering">Sound engineering</button></div><div class="input-actions"><label class="file-btn">Open audio<input id="audioFile" type="file" accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg"></label><button id="studioDemo">Try demo</button><button id="stopInput" hidden>Stop input</button></div></nav>
+<div id="filePlayer" class="file-player" hidden></div>
+<div class="layout" id="guitarLayout">
 <section class="panel instrument">
 <div class="panel-heading"><div><h2>Strobe tuner</h2><small id="targetLabel">Standard · Auto string</small></div><div class="pill" id="stage">WAITING</div></div>
 <div class="readout"><div><span class="data-label">DETECTED NOTE</span><div class="note" id="note">—</div></div><div class="reading"><span class="data-label">PITCH ERROR</span><div id="error">—<span> ¢</span></div><div id="direction">Play one string</div></div></div>
@@ -37,5 +39,34 @@
 <canvas id="history" role="img" aria-label="Pitch error history with attack and sustain"></canvas><div class="legend"><span><i class="amber"></i> Attack</span><span><i class="mint"></i> Sustain</span><span>0 ¢ = selected target</span></div>
 </section>
 <section class="panel guide"><h2>Precision notes</h2><ol><li>Choose your tuning and sweetener.</li><li>Enable audio and pluck one string lightly.</li><li>Wait for the sustain; turn until the bands stop drifting.</li><li>Recheck all strings after tuning.</li></ol><p>0.1-cent display resolution is not a hardware accuracy guarantee. Room noise, string stiffness, microphone processing and clock calibration affect results.</p><a href="./README.md">Technical notes &amp; validation</a></section>
-</div><footer>TrueTuner · v1.0.0 <span>Local audio processing · No recordings uploaded</span></footer>
+</div>
+<section id="vocalPanel" class="panel vocal-panel" hidden>
+  <div class="panel-heading"><div><h2>Vocal pitch studio</h2><small>Monophonic pitch contour · scale or target note</small></div><button id="vocalClear">Reset session</button></div>
+  <div class="vocal-controls"><label>Scale<select id="scale"><option value="chromatic">Chromatic</option><option value="major">Major</option><option value="minor">Natural minor</option></select></label><label>Key<select id="key"></select></label><label>Target<select id="vocalTarget"><option value="auto">Auto scale note</option></select></label><label>Accuracy window<select id="vocalTolerance"><option value="10">±10 cents</option><option value="25" selected>±25 cents</option><option value="50">±50 cents</option></select></label></div>
+  <div class="vocal-readout"><div><span class="data-label">DETECTED NOTE</span><strong id="vocalNote">—</strong><span id="vocalFreq">— Hz</span></div><div><span class="data-label">TARGET</span><strong id="vocalGoal">—</strong><span id="vocalError">— ¢</span></div><div><span class="data-label">IN-TUNE FRAMES</span><strong id="vocalScore">—</strong><span>of voiced frames</span></div></div>
+  <canvas id="vocalGraph" class="large-chart" role="img" aria-label="Vocal pitch contour on chromatic note grid"></canvas>
+  <div class="vocal-stats"><div><span>Observed range</span><strong id="vocalRange">—</strong></div><div><span>Mean absolute error</span><strong id="vocalMae">—</strong></div><div><span>Vibrato rate (est.)</span><strong id="vibratoRate">—</strong></div><div><span>Vibrato depth (est.)</span><strong id="vibratoDepth">—</strong></div></div>
+  <p class="hint">Use an isolated vocal. Vibrato estimates require a sustained, periodic pitch modulation. The score compares pitch with your selected target—not vocal quality or technique.</p>
+</section>
+<section class="studio-grid" id="studioGrid">
+ <section class="panel analyzer"><div class="panel-heading"><div><h2>Real-time spectrum</h2><small id="fftInfo">8,192-point Hann FFT · log frequency</small></div><div class="plot-tools"><select id="range" aria-label="Spectrum frequency range"><option value="full">20 Hz – 20 kHz</option><option value="voice">60 Hz – 8 kHz</option><option value="low">20 – 500 Hz</option></select><button id="freeze" aria-pressed="false">Freeze</button></div></div>
+ <div class="spectrum-display"><canvas id="spectrum" role="img" aria-label="Frequency spectrum showing live amplitude, peak hold and reference"></canvas><div class="chart-legend"><span><i class="dot cyan"></i>Live</span><span><i class="dot purple"></i>Peak hold</span><span><i class="dot gold"></i>Reference</span><span id="specUnits">dBFS / bin</span></div></div>
+ <div class="plot-options"><label><input id="holdPeaks" type="checkbox" checked> Peak hold</label><label><input id="harmonics" type="checkbox" checked> Harmonics</label><label><input id="normalize" type="checkbox"> Relative level</label><button id="resetPeaks">Reset peaks</button></div>
+ <div class="spectral-stats"><div><span>Dominant frequency</span><strong id="dominant">— Hz</strong></div><div><span>Spectral centroid</span><strong id="centroid">— Hz</strong></div><div><span>FFT bin spacing</span><strong id="resolution">— Hz</strong></div></div>
+ </section>
+ <section class="panel console"><div class="panel-heading"><div><h2>Signal meter</h2><small>Mono · sample peak &amp; RMS</small></div><button id="resetMeter">Reset</button></div>
+ <div class="meter-console"><div class="meter-ticks"><span>0</span><span>−12</span><span>−24</span><span>−36</span><span>−48</span><span>−60</span></div><div class="vertical-meter" aria-label="Peak level"><i id="peakMeter"></i><b id="peakMarker"></b></div><div class="vertical-meter rms-meter" aria-label="RMS level"><i id="rmsMeter"></i></div><div class="meter-readouts"><div><span>PEAK</span><strong id="peakValue">—</strong></div><div><span>RMS</span><strong id="rmsValue">—</strong></div><div><span>CREST</span><strong id="crestValue">—</strong></div><div><span>CLIP</span><strong id="clipValue" class="clip-indicator">CLEAR</strong></div></div></div>
+ <canvas id="waveform" role="img" aria-label="Live waveform oscillogram"></canvas><div class="caption-row"><span>WAVEFORM</span><span>±1 FS</span></div>
+ </section>
+ <section class="panel waterfall"><div class="panel-heading"><div><h2>Spectrogram</h2><small>Frequency over time · newest at right</small></div><button id="clearWaterfall">Clear</button></div><canvas id="waterfall" role="img" aria-label="Rolling spectrogram of frequency intensity"></canvas><div class="heat-key"><span>−90 dBFS</span><div></div><span>0 dBFS</span></div></section>
+ <section class="panel comparison"><div class="panel-heading"><div><h2>Reference comparison</h2><small>Compare singer or mix frequency balance</small></div><button id="clearRef">Clear</button></div>
+ <label class="file-btn ref-file">Load singer / studio reference<input id="referenceFile" type="file" accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg"></label>
+ <div id="refStatus" role="status" class="hint">Upload an isolated singer, instrument or mix. Analyzed locally.</div>
+ <div class="ref-legend"><span><i class="dot cyan"></i>Current</span><span><i class="dot gold"></i>Reference average</span></div>
+ <div class="band-heading"><span>Band</span><span>Energy share</span><span>Live</span><span>Δ ref.</span></div><div id="bandBalance"></div>
+ <div class="reference-summary"><span>Reference pitch range (est.)</span><strong id="refRange">—</strong><span>Reference RMS</span><strong id="refRms">—</strong></div>
+ <p class="hint">Band shares are relative energy, not an EQ prescription. Reference profile samples the first 30 seconds. Different rooms, microphones and source material affect comparisons.</p>
+ </section>
+</section>
+<footer>TrueTuner Studio · v1.1.0 <span>Local audio processing · No recordings uploaded</span></footer>
 </main><script type="module" src="./src/app.js"></script></body></html>
