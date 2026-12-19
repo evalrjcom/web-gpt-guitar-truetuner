@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101720"><meta name="description" content="Precision guitar tuner with phase-refined pitch detection, strobe, and customized string offsets.">
+<title>TrueTuner — Precision Guitar Tuner</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header><a class="brand" href="./"><span class="mark">≋</span> TRUE<span>TUNER</span></a><span class="header-detail">PRECISION GUITAR TUNER</span><button id="mic" class="primary">Enable microphone</button></header>
+<main>
+<section class="hero"><div><p class="eyebrow">INSTRUMENT WORKBENCH</p><h1>Find the true center.</h1><p>Phase-refined pitch detection for the way strings actually vibrate.</p></div><div class="connection"><span id="lamp"></span><span id="status" role="status">Microphone off</span></div></section>
+<div class="layout">
+<section class="panel instrument">
+<div class="panel-heading"><div><h2>Strobe tuner</h2><small id="targetLabel">Standard · Auto string</small></div><div class="pill" id="stage">WAITING</div></div>
+<div class="readout"><div><span class="data-label">DETECTED NOTE</span><div class="note" id="note">—</div></div><div class="reading"><span class="data-label">PITCH ERROR</span><div id="error">—<span> ¢</span></div><div id="direction">Play one string</div></div></div>
+<div class="strobe-wrap"><canvas id="strobe" aria-label="Animated strobe: left flat, right sharp" role="img"></canvas><div class="strobe-caption"><span>← FLAT</span><span id="strobeStatus">STROBE IDLE</span><span>SHARP →</span></div></div>
+<div class="ruler"><div class="ruler-track"><div class="center"></div><div id="needle"></div></div><div class="ruler-labels"><span>−25</span><span>−10</span><span>0</span><span>+10</span><span>+25</span></div></div>
+<div class="metrics"><div><span>Measured</span><strong id="measured">— Hz</strong></div><div><span>Target</span><strong id="target">— Hz</strong></div><div><span>Confidence</span><strong id="confidence">—</strong></div><div><span>Input level</span><div class="level"><i id="level"></i></div><small id="db">— dBFS</small></div></div>
+<div class="strings-top"><h2>String selection</h2><button id="auto" class="selected">Auto detect</button><button id="chromatic">Chromatic</button></div>
+<div id="strings" class="strings"></div>
+<div class="actions"><button id="tone">Play reference tone</button><button id="demo">Try simulated pluck</button><label class="switch"><input id="magnify" type="checkbox" checked> Magnified strobe</label></div>
+</section>
+<aside class="panel settings">
+<h2>Tuning setup</h2>
+<label>Instrument tuning<select id="tuning"><option value="standard">Standard guitar · E A D G B E</option><option value="dropD">Drop D</option><option value="dadgad">DADGAD</option><option value="openG">Open G</option><option value="openD">Open D</option><option value="halfDown">Half step down</option><option value="fullDown">Whole step down</option><option value="seven">7-string guitar</option><option value="bass">4-string bass</option></select></label>
+<label>Sweetened preset<select id="sweet"><option value="equal">Equal temperament</option><option value="balanced">Balanced guitar (original)</option><option value="acoustic">Acoustic compromise (original)</option><option value="electric">Electric compromise (original)</option><option value="custom">Custom offsets</option></select></label>
+<div class="two"><label>Concert A (Hz)<input id="reference" type="number" min="400" max="480" step=".1" value="440"></label><label>Capo fret<input id="capo" type="number" min="0" max="12" step="1" value="0"></label></div>
+<label>Pitch tracking<select id="tracking"><option value="live">Live phase estimate</option><option value="sustain">Stable sustain</option><option value="attack">Initial attack</option></select></label>
+<div class="two"><label>In-tune tolerance (¢)<select id="tolerance"><option>.1</option><option selected>.5</option><option>1</option><option>2</option></select></label><label>Clock calibration (ppm)<input id="clock" type="number" min="-1000" max="1000" step="1" value="0"></label></div>
+<label>Audio input<select id="device"><option value="">Default microphone</option></select></label>
+<div class="offset-head"><h3>String offsets <small>(cents)</small></h3><button id="reset">Reset</button></div>
+<div id="offsets" class="offsets"></div><p class="hint">These are fixed, editable tuning compromises, not instrument-specific measurements. Original presets are not Peterson tables.</p>
+</aside>
+<section class="panel analysis"><div class="panel-heading"><div><h2>Attack vs. sustain</h2><small>Live pitch trajectory · last 6 seconds</small></div><button id="clear">Clear</button></div>
+<div class="analysis-metrics"><div><span>Initial attack</span><strong id="attack">—</strong></div><div><span>Settled sustain</span><strong id="sustain">—</strong></div><div><span>Pitch drop</span><strong id="drop">—</strong></div></div>
+<canvas id="history" role="img" aria-label="Pitch error history with attack and sustain"></canvas><div class="legend"><span><i class="amber"></i> Attack</span><span><i class="mint"></i> Sustain</span><span>0 ¢ = selected target</span></div>
+</section>
+<section class="panel guide"><h2>Precision notes</h2><ol><li>Choose your tuning and sweetener.</li><li>Enable audio and pluck one string lightly.</li><li>Wait for the sustain; turn until the bands stop drifting.</li><li>Recheck all strings after tuning.</li></ol><p>0.1-cent display resolution is not a hardware accuracy guarantee. Room noise, string stiffness, microphone processing and clock calibration affect results.</p><a href="./README.md">Technical notes &amp; validation</a></section>
+</div><footer>TrueTuner · v1.0.0 <span>Local audio processing · No recordings uploaded</span></footer>
+</main><script type="module" src="./src/app.js"></script></body></html>
