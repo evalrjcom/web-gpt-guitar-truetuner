@@ -14,8 +14,8 @@ try{
  assert.equal(await page.locator('#vocalNeedle').evaluate(e=>e.style.opacity),'1');
  await page.locator('#stopInput').click();assert.equal(await page.locator('#vocalCents').textContent(),'— ¢');
  await page.locator('#referenceFile').setInputFiles(fixture);await page.waitForFunction(()=>document.querySelector('#refRange').textContent.includes('A4'),{},{timeout:30000});
- await page.locator('#audioFile').setInputFiles(fixture);
- const audio=page.locator('#filePlayer audio');await audio.waitFor();await audio.evaluate(e=>e.play().catch(()=>{}));
+ const choose=page.waitForEvent('filechooser');await page.locator('#audioFile').click();await (await choose).setFiles(fixture);
+ const audio=page.locator('#filePlayer audio');await audio.waitFor();await audio.click({position:{x:20,y:18}});await audio.evaluate(e=>e.play().catch(()=>{}));
  await page.waitForFunction(()=>document.querySelector('#vocalNote').textContent==='A4',{},{timeout:20000});
  await page.waitForTimeout(1400);assert.match(await page.locator('#vocalCents').textContent(),/^[+-]?[0-9]+\.[0-9] ¢$/);
  await audio.evaluate(e=>e.pause());await page.waitForFunction(()=>document.querySelector('#vocalCents').textContent==='— ¢');

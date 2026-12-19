@@ -34,7 +34,7 @@ export function initLab(c){
  $('calReset').onclick=()=>{cal=[];fitStatus();};$('calSave').onclick=()=>{const k=$('calName').value.trim();if(!k)return;profiles[k]={ppm:config.clock(),date:new Date().toISOString(),samples:cal.length};try{localStorage.setItem('truetuner-calibration',JSON.stringify(profiles));showProfiles();$('calProfiles').value=k;}catch{$('calStatus').textContent='Unable to save profile.';}};
  $('calLoad').onclick=()=>{const p=profiles[$('calProfiles').value];if(p&&Number.isFinite(p.ppm)){config.applyClock(p.ppm);$('calStatus').textContent='Loaded '+p.date.slice(0,10)+' · '+p.ppm+' ppm';}};
  $('clearMelody').onclick=()=>{live=[];showAlignment(null);};$('matchMelody').onclick=()=>showAlignment(alignPitch(live,reference));
- $('exportJSON').onclick=()=>download('truetuner-session.json',JSON.stringify({version:'1.2.1',measurements:report,intonation:rows,calibration:cal},null,2),'application/json');
+ $('exportJSON').onclick=()=>download('truetuner-session.json',JSON.stringify({version:'1.2.2',measurements:report,intonation:rows,calibration:cal},null,2),'application/json');
  $('exportCSV').onclick=()=>{const keys=['t','hz','confidence','rms','peak','centroid','momentary','short','integrated','truePeak','correlation','dspMs'];download('truetuner-session.csv',[keys.join(','),...report.map(r=>keys.map(k=>Number.isFinite(r[k])?r[k]:'').join(','))].join('\n'),'text/csv');};
  $('clearReport').onclick=()=>{report=[];$('reportStatus').textContent='0 measurements';};
  $('resetLoudness').onclick=()=>{config.resetMeter();clearMeter();};

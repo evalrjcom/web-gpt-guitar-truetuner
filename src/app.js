@@ -175,15 +175,17 @@ $('audioFile').onchange=async()=>{
  const file=$('audioFile').files[0];if(!file)return;stop(false);const id=session;mode='file';$('stopInput').hidden=false;connection('Opening audio…');
  try{
   const AC=window.AudioContext||window.webkitAudioContext;if(!AC)throw Error('Web Audio unavailable.');
-  ctx=new AC();await ctx.resume();if(id!==session)return;
+  ctx=new AC();const opening=ctx;opening.resume().catch(()=>{});if(id!==session)return;
+  // Firefox/Safari can defer resume until a trusted gesture. Show controls first.
   fileUrl=URL.createObjectURL(file);fileAudio=new Audio(fileUrl);fileAudio.controls=true;fileAudio.preload='metadata';fileAudio.volume=1;
+  const resumeFile=()=>{if(id===session&&opening.state!=='running')opening.resume().catch(()=>{});};fileAudio.addEventListener('pointerdown',resumeFile);fileAudio.addEventListener('keydown',resumeFile);
   const name=document.createElement('span');name.textContent=file.name;$('filePlayer').append(name,fileAudio);$('filePlayer').hidden=false;
   source=ctx.createMediaElementSource(fileAudio);source.connect(ctx.destination);
   muted=ctx.createGain();muted.gain.value=0;muted.connect(ctx.destination);setupWorker();
   try{await ctx.audioWorklet.addModule(new URL('./processor.js',import.meta.url));if(id!==session)return;
    node=new AudioWorkletNode(ctx,'capture-input',{channelCountMode:'max'});node.port.onmessage=({data})=>{if(fileAudio&&!fileAudio.paused&&!fileAudio.ended&&!fileAudio.seeking)send(data.frame,data.sr,data.t,id,data.left,data.right);};source.connect(node);node.connect(muted);
   }catch{if(id!==session)return;node=ctx.createAnalyser();node.fftSize=frameSizeForRate(ctx.sampleRate);source.connect(node);node.connect(muted);timer=setInterval(()=>{if(id!==session||!fileAudio||fileAudio.paused||fileAudio.ended||fileAudio.seeking)return;const frame=new Float32Array(node.fftSize);node.getFloatTimeDomainData(frame);send(frame,ctx.sampleRate,ctx.currentTime,id);},55);}
-  fileAudio.onplay=()=>{if(id===session)connection('Playing audio file · '+(ctx.sampleRate/1000).toFixed(1)+' kHz',true);};
+  fileAudio.onplay=()=>{resumeFile();if(id===session)connection('Playing audio file · '+(ctx.sampleRate/1000).toFixed(1)+' kHz',true);};
   fileAudio.onpause=()=>{if(id===session){clearCurrent();connection('Audio paused');}};
   fileAudio.onended=()=>{if(id===session){clearCurrent();connection('Audio finished');}};
   fileAudio.onerror=()=>{if(id===session){stop();connection('Unable to decode this audio file');}};
