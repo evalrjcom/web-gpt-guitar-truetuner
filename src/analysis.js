@@ -8,6 +8,9 @@ export class Analysis {
   const spectral=spectrum(frame,sr);
   const result=mode==='engineering'&&!harmonics?null:estimateForMode(frame,sr,mode);
   const stereo=left&&right?stereoMetrics(left,right):null;
+  // AUDIT: mono summation can conceal clipped or anti-phase stereo channels.
+  // Keep spectral/mono RMS semantics, but report worst-channel sample peak and clips.
+  if(stereo){spectral.peakDb=stereo.peakDb;spectral.clips=stereo.clips;const maxRms=Math.max(stereo.left,stereo.right);spectral.rmsDb=maxRms;spectral.crest=maxRms>-150?stereo.peakDb-maxRms:null;}
   const loud=this.meter.update(stereo?[left,right]:[frame],sr,t);
   return {result,spectral,metrics:{stereo,loud,ms:performance.now()-start},t};
  }

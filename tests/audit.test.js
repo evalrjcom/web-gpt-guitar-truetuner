@@ -71,3 +71,17 @@ test('all browser modules parse, imports exist, and static DOM IDs are unique an
   for(const match of source.matchAll(/from\s+['"]\.\/(.*?)['"]/g))assert.doesNotThrow(()=>readFileSync(new URL(match[1],path)));
  }
 });
+
+test('AUDIT: invalid preset prototype keys and null vocal samples are safe',()=>{
+ assert.equal(targets('__proto__',440,[],0).length,6);
+ assert.equal(targets('constructor',440,[],0).length,6);
+ assert.equal(estimateForMode(null,48000,'vocal'),null);
+ const p=new PluckTracker(),r={rms:.1};p.update(r,1,40,4);p.update(r,1.1,40,3);
+ assert.equal(p.update(r,2,40,2).stage,'Attack');
+});
+test('AUDIT: service worker shell lists every shipped module, and version matches app',()=>{
+ const root=new URL('../',import.meta.url),sw=readFileSync(new URL('sw.js',root),'utf8'),pkg=JSON.parse(readFileSync(new URL('package.json',root),'utf8'));
+ assert.ok(sw.includes('truetuner-studio-'+pkg.version));assert.ok(readFileSync(new URL('index.html',root),'utf8').includes('v'+pkg.version));
+ for(const f of readdirSync(new URL('src/',root)).filter(f=>f.endsWith('.js')))assert.ok(sw.includes('./src/'+f),f);
+ const syntax=spawnSync(process.execPath,['--check',new URL('sw.js',root).pathname],{encoding:'utf8'});assert.equal(syntax.status,0,syntax.stderr);
+});

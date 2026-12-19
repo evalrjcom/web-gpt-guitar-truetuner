@@ -36,3 +36,28 @@ test('harmonic stiffness rejects missing data and estimates multiple partials',(
  const f=220,sr=48000,n=32768,B=.0002,x=Float32Array.from({length:n},(_,i)=>[1,2,3,4,5].reduce((sum,k)=>sum+.15/k*Math.sin(2*Math.PI*k*f*Math.sqrt((1+B*k*k)/(1+B))*i/sr),0));
  const r=partials(spectrum(x,sr),f);assert.ok(r.count>=2);assert.ok(Math.abs(r.b-B)<.0002);assert.equal(partials(null,f),null);
 });
+
+test('AUDIT: unstable notes, invalid timing, calibration outliers and invalid fit are rejected',()=>{
+ const p=Array.from({length:8},(_,i)=>({hz:i===7?880:440,confidence:.99,t:i*.05}));
+ assert.equal(stableReading(p),null);assert.equal(stableReading(p.map(x=>({...x,hz:440,t:0}))),null);
+ assert.equal(clockFit([{expected:220,measured:220},{expected:440,measured:440},{expected:880,measured:879}]).valid,false);
+ assert.deepEqual(fitSweetener([{open:[0],fret:[220]}]),[null]);
+ const invalid=p.map(x=>({hz:x.hz,t:0}));assert.equal(alignPitch(invalid,invalid),null);
+});
+test('AUDIT: non-finite samples do not poison meters; stereo clipping survives cancellation',async()=>{
+ const {Analysis}=await import('../src/analysis.js');
+ const n=8192,left=Float32Array.from({length:n},(_,i)=>Math.sin(i*.15)),right=left.map(x=>-x),frame=new Float32Array(n);
+ const result=new Analysis().analyze({frame,left,right,sr:48000,t:1,mode:'engineering',epoch:0,harmonics:false});
+ assert.ok(result.spectral.clips>0);assert.ok(result.spectral.peakDb>-.01);assert.ok(result.spectral.rmsDb>-4);assert.ok(result.metrics.stereo.correlation<-.999);
+ assert.equal(result.result,null);assert.ok(Number.isFinite(peakEstimate([0,NaN,.5,0])));
+ const l=new Loudness();assert.equal(l.update([new Float32Array(10),new Float32Array(9)],48000,1),null);
+ assert.equal(l.update([new Float32Array(10)],Infinity,1),null);
+});
+test('AUDIT: seekable WAV frames preserve native sample rate, stereo and float overs',async()=>{
+ const {openWav,wavFrame}=await import('../src/reference.js'),sr=8000,n=8000,b=new ArrayBuffer(44+n*8),v=new DataView(b);
+ const tag=(p,s)=>[...s].forEach((x,i)=>v.setUint8(p+i,x.charCodeAt(0)));
+ tag(0,'RIFF');v.setUint32(4,b.byteLength-8,true);tag(8,'WAVE');tag(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,3,true);v.setUint16(22,2,true);v.setUint32(24,sr,true);v.setUint32(28,sr*8,true);v.setUint16(32,8,true);v.setUint16(34,32,true);tag(36,'data');v.setUint32(40,n*8,true);
+ for(let i=0;i<n;i++){v.setFloat32(44+i*8,1.2,true);v.setFloat32(48+i*8,-.6,true);}
+ const wav=await openWav(new Blob([b]));assert.equal(wav.length,n);const f=await wavFrame(wav,.5,8192);assert.equal(f.sr,sr);assert.equal(f.t,.5);assert.equal(f.frame[0],0);assert.ok(Math.abs(f.left.at(-1)-1.2)<1e-6);assert.ok(Math.abs(f.right.at(-1)+.6)<1e-6);
+ await assert.rejects(openWav(new Blob([b.slice(0,-1)])),/Truncated/);await assert.rejects(wav.read(-1,10),RangeError);await assert.rejects(readWavPrefix(new Blob([b]),Infinity),RangeError);
+});

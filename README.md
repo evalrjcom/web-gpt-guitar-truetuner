@@ -61,3 +61,6 @@ See [AUDIT.md](AUDIT.md) for findings, inline change locations, test results and
 - ITU-R BS.1770 (loudness and true peak): https://www.itu.int/rec/R-REC-BS.1770/
 - EBU R128 (loudness normalisation): https://tech.ebu.ch/publications/r128
 - Web Audio API: https://www.w3.org/TR/webaudio/
+
+## v1.2.3 — audit release
+Open an audio file and click **Play / analyze**. Supported PCM/float WAV files use native sample-rate random-access analysis without a browser audio graph; compressed audio still uses Web Audio. File playback does not apply microphone clock calibration. Signal meter peak/RMS is worst-channel for stereo, while charts remain mono. Calibration is deliberately restricted to microphone readings, and device-specific profiles should be independently verified. Guitar and vocal strobe animation is visually speed-limited to reduce aliasing. See AUDIT.md for the findings and validation checklist.

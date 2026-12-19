@@ -87,16 +87,17 @@ async function loadReference(file){
  if(!file.size||file.size>60*1024*1024){$('refStatus').textContent='Choose an audio file smaller than 60 MB.';return;}
  $('refStatus').textContent='Analyzing '+file.name+'…';let decoder;
  try{
-  await checkReferenceDuration(file);if(id!==refGeneration)return;
+  // AUDIT: supported PCM files do not depend on browser metadata decoding.
+  let audio=await readWavPrefix(file);if(id!==refGeneration)return;
+  if(!audio)await checkReferenceDuration(file);if(id!==refGeneration)return;
   const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
   const AC=window.AudioContext||window.webkitAudioContext;if(!Offline&&!AC)throw Error('Web Audio is unavailable.');
   // Offline decode does not claim an output-device context just to read a reference.
-  let audio=await readWavPrefix(file);if(id!==refGeneration)return;
   if(!audio){decoder=Offline?new Offline(1,1,48000):new AC();const bytes=await file.arrayBuffer();if(id!==refGeneration)return;audio=await decoder.decodeAudioData(bytes);}if(id!==refGeneration)return;
   if(audio.duration>300||audio.numberOfChannels>8)throw Error('Reference exceeds supported duration or channel limit.');
   const sr=audio.sampleRate,n=frameSizeForRate(sr),end=Math.min(audio.length,Math.floor(sr*30)),channels=Array.from({length:audio.numberOfChannels},(_,i)=>audio.getChannelData(i));
   if(end<1024)throw Error('Reference is too short.');
-  const frames=Math.min(240,Math.max(1,Math.ceil(end/sr*8))),sum=new Float64Array(160),bp=Array(7).fill(0),notes=[],melody=[];
+  const frames=Math.min(240,Math.max(1,Math.ceil(end/sr*8)),Math.max(1,end-n+1)),sum=new Float64Array(160),bp=Array(7).fill(0),notes=[],melody=[];
   let rmsPower=0,count=0;
   for(let i=0;i<frames;i++){
    const start=Math.floor(i*Math.max(0,end-n)/Math.max(1,frames-1)),data=new Float32Array(n);
@@ -104,7 +105,7 @@ async function loadReference(file){
    const spec=spectrum(data,sr);if(spec.rmsDb>-75){
     const p=logProfile(spec);for(let k=0;k<p.length;k++)sum[k]+=10**(p[k]/10);
     spec.bandPowers.forEach((x,k)=>bp[k]+=x);rmsPower+=10**(spec.rmsDb/10);count++;
-    const r=estimateForMode(data,sr,'vocal');if(r){notes.push(69+12*Math.log2(r.hz/440));melody.push({t:(start+n/2)/sr,hz:r.hz});}
+    const r=estimateForMode(data,sr,'vocal');if(r){notes.push(69+12*Math.log2(r.hz/440));melody.push({t:(start+Math.min(n,end-start)/2)/sr,hz:r.hz});}
    }
    if(i%5===0){await new Promise(resolve=>setTimeout(resolve,0));if(id!==refGeneration)return;}
   }
@@ -166,7 +167,7 @@ function drawVoice(now){
 function drawVocalStrobe(now){
  const dt=Math.min(.1,(now-lastStrobe)/1000||0);lastStrobe=now;if(view!=='vocal')return;
  const active=Number.isFinite(vocalErr),reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
- if(active&&!reduced){const drift=vocalGoalHz*Math.expm1(Math.LN2*vocalErr/1200);vocalPhase=(vocalPhase+clamp(drift*($('vocalMagnify').checked?12:1),-8,8)*dt)%1;}
+ if(active&&!reduced){const drift=vocalGoalHz*Math.expm1(Math.LN2*vocalErr/1200);vocalPhase=(vocalPhase+clamp(drift*($('vocalMagnify').checked?12:1),-2,2)*dt)%1;}
  const {c,w,h}=canvas($('vocalStrobe'));for(let row=0;row<3;row++){const period=36-row*6,offset=((vocalPhase*(row+1)*period)%period+period)%period,y=row*h/3+2;
  c.fillStyle='#10272a';c.fillRect(0,y,w,h/3-4);c.fillStyle=active?'#78e4c2':'#244340';for(let x=offset-period;x<w;x+=period)c.fillRect(x,y,period*.42,h/3-4);}
  c.fillStyle='#d7fff0';c.fillRect(w/2-1,0,2,h);

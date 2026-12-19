@@ -12,7 +12,7 @@ export const tunings = {
 export const sweeteners = { equal:[0,0,0,0,0,0], balanced:[0,-1,0,-2,-2,0], acoustic:[-2,-1,0,-2,-3,-1], electric:[-1,0,0,-1,-3,0] };
 export function targets(tuning, a, offsets, capo=0) {
   // AUDIT: normalize caller inputs so invalid saved settings cannot poison targets.
-  const notes=tunings[tuning]||tunings.standard;
+  const notes=Object.hasOwn(tunings,tuning)?tunings[tuning]:tunings.standard;
   const ref=Number.isFinite(a)&&a>0?a:440, fret=Number.isFinite(capo)?Math.max(0,Math.min(12,Math.round(capo))):0;
   return notes.map((midi,i)=>{const value=offsets?.[i],offset=Number.isFinite(value)?Math.max(-50,Math.min(50,value)):0;return {midi:midi+fret,offset,hz:frequency(midi+fret,ref,offset)};});
 }
@@ -104,6 +104,7 @@ export function estimate(input, sr, minHz=35,maxHz=1300) {
  // shorter window when sufficient periods exist, and fall back to long analysis.
 export function estimateForMode(input,sr,mode='guitar'){
   if(mode!=='vocal')return estimate(input,sr);
+  if(!input?.subarray||!Number.isFinite(sr)||sr<8000)return null;
   const long=estimate(input,sr,60,1400);
   // Try the newest 70 ms even when a note transition invalidates the long frame.
   const base=long?.hz??120;
@@ -112,14 +113,14 @@ export function estimateForMode(input,sr,mode='guitar'){
   return short??long;
 }
 export class PluckTracker {
-  reset(){this.last=0;this.start=null;this.attack=[];this.sustain=[];this.lastMidi=null;}
+  reset(){this.last=0;this.lastTime=null;this.start=null;this.attack=[];this.sustain=[];this.lastMidi=null;}
   constructor(){this.reset();}
   update(r,t,midi,error){
     if(!r||!Number.isFinite(t)||!Number.isFinite(error)){this.reset();return {stage:'Waiting',attack:NaN,sustain:NaN};}
-    if(this.start===null||t<this.start||midi!==this.lastMidi||(r.rms>this.last*1.65 && r.rms>0.004)){
+    if(this.start===null||(this.lastTime!==null&&(t<=this.lastTime||t-this.lastTime>.5))||midi!==this.lastMidi||(r.rms>this.last*1.65 && r.rms>0.004)){
       this.start=t;this.attack=[];this.sustain=[];
     }
-    this.last=r.rms;this.lastMidi=midi;
+    this.last=r.rms;this.lastMidi=midi;this.lastTime=t;
     const age=t-this.start;
     if(age<.2)this.attack.push(error);
     else if(age>=.32){this.sustain.push(error);if(this.sustain.length>15)this.sustain.shift();}

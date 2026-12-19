@@ -69,3 +69,39 @@ Monophonic pitch only; dense chords/mixes and weak fundamentals can still be amb
 - Remaining limitations: hardware/mobile validation and profiling require real devices; compressed audio still uses bounded full decoding; meter implementation is approximate rather than certified; no statistical confidence interval calibration is claimed (frame MAD is a robustness indicator). Browser workflow results are tracked separately in Actions.
 - v1.2.1 follow-up: preserve a recorded vocal phrase when the user stops input; start a new take on the next source, and clear the take explicitly via Reset session/Clear take. Include repeat-pluck pitch spread in intonation feedback.
 - v1.2.2: Firefox integration test exposed a file-player startup stall if Web Audio resume awaits a trusted gesture. File controls now appear without waiting on resume, and direct player interaction retries it. Smoke tests open the file chooser through a user gesture.
+
+## v1.2.3 — deep audit (2026-12-18)
+
+### Findings and corrective changes
+
+| Severity | Finding | Correction |
+|---|---|---|
+| High | Firefox integration run 50433291776 failed waiting for A4 after playback started, despite v1.2.2 startup changes. | PCM WAV/float files now use bounded random-access native-rate sample reads aligned to the media playhead; explicit Play / analyze button and guarded native playback. Compressed formats retain Web Audio with an analyser fallback if worklet frames stall. |
+| High | Mono mix could cancel stereo overload and conceal clipping; RMS and crest then misrepresented signal health. | Worst-channel sample peak/RMS and any-channel clipping; mono spectrum/waveform remain explicitly distinct. |
+| High | Median absolute deviation could accept a gross calibration outlier or mixed note; calibration could accidentally measure synthetic/file input. | Require contiguous stable frames, bounded deviations, consistent multi-frequency readings on selected microphone, and device-matched saved profiles. Clock correction applies to microphone only. |
+| High | Malformed/truncated WAV chunk could be silently clipped to file length; float overs discarded. | Validate RIFF/chunk bounds, channel/frame dimensions, sample rate, requested range; preserve finite float overs (guard ±16 FS) and read no more than requested. |
+| Medium | Late worklet frames after seek/pause could enter the new capture; display could retain a false live reading when capture stalls. | Worklet reset epoch, worker generation, async WAV ownership and stale-frame watchdog; suspend/resume affordance. |
+| Medium | Vocal takes could contain old points after seek or more than 30 seconds during silence, or DTW could accept non-monotonic timestamps. | Clear the take on seek, trim every vocal frame, validate finite and strictly increasing alignment inputs. |
+| Medium | Invalid data could poison peak and loudness accumulators; prototype-key tuning and malformed calibration profile paths could throw. | Guard sample, sample rate, channel lengths and persisted values; safe own-property preset lookup. |
+| Medium | Pluck history could retain stale attack across capture gaps; extreme strobe drift could visually alias/reverse. | Reset pluck tracking on discontinuities, bound visual drift, honor reduced-motion preference for guitar as well as voice. |
+| Low | Reference metadata check unnecessarily depended on browser codec for ordinary PCM. | Parse supported WAV first; preserve bounded compressed decode fallback. |
+| Low | Session export lacked source and mode context. | Include source and mode in CSV/JSON; validate service worker assets and version. |
+
+### Verification
+- 27/27 Node test groups passed, including all earlier DSP tests and five new regression groups.
+- 135 ideal harmonic fixtures: maximum measured error approximately 0.105 cents on the existing synthetic grid.
+- Previous v1.2.2 Chromium and WebKit smoke passed; Firefox file detection failed. New matrix tests exercise explicit playback, original sample reads, stereo, pause/seek, and responsive layouts. Results tracked in GitHub Actions; do not infer a pass from the unit suite.
+- Physical tuner/microphone accuracy, mobile hardware, compressed codec coverage and standards-compliant loudness remain unverified.
+
+### Concise changelog
+- Fixed WAV playback portability and malformed containers, including float overs.
+- Corrected stereo overload and calibration logic; guarded invalid data.
+- Hardened capture epochs, pause/seek and strobe motion.
+- Added regression tests and documented limitations.
+
+### Next improvement priorities
+- P0: calibrated electrical loopback against the hardware reference, per input/sample-rate profile, with median/95th percentile error and uncertainty.
+- P1: continuous low-latency PCM accumulation in the worklet; decouple display update rate from analysis to avoid gaps in integrated loudness. Implement standard oversampling FIR and validated BS.1770 K-weighting against conformance vectors.
+- P1: device fingerprint and automatic profile selection, explicit channel selection and stereo reference analysis (currently mono spectral comparison); add fake-input mic permission and compressed codec fixtures.
+- P1: worker-based reference decode/feature extraction, compressed streaming decoder where supported, buffer pool and mobile CPU/memory benchmarks.
+- P2: polyphonic string identification/chord intonation; note segmentation with vibrato-aware onset, pitch center and breath/timing reports; persistent user consent-based session library; measured A/B reference EQ audition with bypass, loudness matching and non-destructive export.
