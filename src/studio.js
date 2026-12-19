@@ -1,19 +1,22 @@
-import {estimate, note, cents, frequency} from './dsp.js';
+import {setReferencePitch} from './lab.js';
+import {estimateForMode, note, cents, frequency} from './dsp.js';
 import {frameSizeForRate} from './capture.js';
-import {checkReferenceDuration} from './reference.js';
+import {checkReferenceDuration,readWavPrefix} from './reference.js';
 import {spectrum,logProfile,normalizedBands,bands,nearestScaleMidi,vibrato} from './spectrum.js';
 const $=id=>document.getElementById(id),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const hz=v=>Number.isFinite(v)?v.toFixed(1)+' Hz':'— Hz';
 const dec=v=>Number.isFinite(v)&&v>-150?v.toFixed(1):'—';
 let view='guitar',current=null,liveSignal=null,held=null,profile=null,reference=null,refGeneration=0,frozen=false,lastPitch=null,waterfall=[],voice=[],voiceSession=[],score={count:0,hit:0,abs:0,low:Infinity,high:-Infinity},peakHold=-160,clipped=false;
+let vocalErr=NaN,vocalGoalHz=0,vocalPhase=0,lastStrobe=0;
+function clearVocalMeter(){vocalErr=NaN;vocalGoalHz=0;$('vocalNeedle').style.opacity='0';$('vocalCents').textContent='— ¢';$('vocalStrobeStatus').textContent='Waiting for voice';}
 let lastRender=0,refA=440,lastWaterfallKey='',waterfallRevision=0;
 const rangeBounds={full:[20,20000],voice:[60,8000],low:[20,500]};
 export function getView(){return view;}
-function resetVoice(){voice=[];voiceSession=[];score={count:0,hit:0,abs:0,low:Infinity,high:-Infinity};for(const k of ['vocalNote','vocalGoal','vocalScore','vocalRange','vocalMae','vibratoRate','vibratoDepth'])$(k).textContent='—';$('vocalFreq').textContent='— Hz';$('vocalError').textContent='— ¢';}
+function resetVoice(){clearVocalMeter();voice=[];voiceSession=[];score={count:0,hit:0,abs:0,low:Infinity,high:-Infinity};for(const k of ['vocalNote','vocalGoal','vocalScore','vocalRange','vocalMae','vibratoRate','vibratoDepth'])$(k).textContent='—';$('vocalFreq').textContent='— Hz';$('vocalError').textContent='— ¢';}
 // AUDIT: pausing playback clears present-tense metrics while retaining the
 // reference and completed session statistics. Explicit freeze remains visible.
 export function clearLiveStudio(){
- liveSignal=null;lastPitch=null;voiceSession=[];
+ liveSignal=null;lastPitch=null;voiceSession=[];clearVocalMeter();
  $('vocalNote').textContent='—';$('vocalFreq').textContent='— Hz';$('vocalError').textContent='— ¢';$('vibratoRate').textContent=$('vibratoDepth').textContent='—';
  if(!frozen){current=null;profile=null;$('dominant').textContent=$('centroid').textContent=$('resolution').textContent='— Hz';updateBands();}
  updateMeters();
@@ -36,16 +39,16 @@ export function initStudio(onModeChange=()=>{}){
  $('resetMeter').onclick=()=>{peakHold=-160;clipped=false;updateMeters();};
  $('clearWaterfall').onclick=()=>{waterfall=[];waterfallRevision++;};
  $('range').onchange=()=>{waterfall=[];waterfallRevision++;};
- $('clearRef').onclick=()=>{refGeneration++;reference=null;$('referenceFile').value='';$('refStatus').textContent='Upload an isolated singer, instrument or mix. Analyzed locally.';$('refRange').textContent=$('refRms').textContent='—';updateBands();};
+ $('clearRef').onclick=()=>{refGeneration++;reference=null;setReferencePitch([]);$('referenceFile').value='';$('refStatus').textContent='Upload an isolated singer, instrument or mix. Analyzed locally.';$('refRange').textContent=$('refRms').textContent='—';updateBands();};
  $('referenceFile').onchange=()=>{const file=$('referenceFile').files[0];$('referenceFile').value='';if(file)loadReference(file);};
  for(const [label] of bands){const row=document.createElement('div');row.className='band-row';row.innerHTML='<span>'+label+'</span><div class="band-track"><i></i><b></b></div><strong>—</strong><small class="delta">—</small>';$('bandBalance').append(row);}
 }
 function voiceUpdate(r,t){
  if(view!=='vocal')return;
  const now=performance.now()/1000;
- if(!r){$('vocalNote').textContent='—';$('vocalFreq').textContent='— Hz';$('vocalError').textContent='— ¢';$('vibratoRate').textContent=$('vibratoDepth').textContent='—';voice.push({t:now,hz:null});voiceSession=[];return;}
+ if(!r){clearVocalMeter();$('vocalNote').textContent='—';$('vocalFreq').textContent='— Hz';$('vocalError').textContent='— ¢';$('vibratoRate').textContent=$('vibratoDepth').textContent='—';voice.push({t:now,hz:null});voiceSession=[];return;}
  const midi=69+12*Math.log2(r.hz/refA),target=$('vocalTarget').value==='auto'?nearestScaleMidi(r.hz,refA,Number($('key').value),$('scale').value):Number($('vocalTarget').value);
- const err=cents(r.hz,frequency(target,refA));score.count++;score.hit+=Math.abs(err)<=Number($('vocalTolerance').value)?1:0;score.abs+=Math.abs(err);score.low=Math.min(score.low,midi);score.high=Math.max(score.high,midi);
+ const err=cents(r.hz,frequency(target,refA));vocalErr=err;vocalGoalHz=frequency(target,refA);$('vocalNeedle').style.left=clamp(50+err,0,100)+'%';$('vocalNeedle').style.opacity='1';$('vocalCents').textContent=(err>=0?'+':'')+err.toFixed(1)+' ¢';$('vocalStrobeStatus').textContent=Math.abs(err)<=Number($('vocalTolerance').value)?'Within tolerance':err>0?'Sharp · lower pitch':'Flat · raise pitch';score.count++;score.hit+=Math.abs(err)<=Number($('vocalTolerance').value)?1:0;score.abs+=Math.abs(err);score.low=Math.min(score.low,midi);score.high=Math.max(score.high,midi);
  $('vocalNote').textContent=note(Math.round(midi));$('vocalFreq').textContent=hz(r.hz);$('vocalGoal').textContent=note(target);$('vocalError').textContent=(err>=0?'+':'')+err.toFixed(1)+' ¢';
  $('vocalScore').textContent=(score.hit/score.count*100).toFixed(0)+'%';$('vocalRange').textContent=note(Math.round(score.low))+' – '+note(Math.round(score.high));$('vocalMae').textContent=(score.abs/score.count).toFixed(1)+' ¢';
  voice.push({t:now,midi,target,hz:r.hz});// AUDIT: vibrato rate uses audio capture timestamps, not delayed UI receipt times.
@@ -75,10 +78,12 @@ function updateMeters(s=liveSignal){
 function updateBands(){
  const live=current&&current.bandPowers.some(p=>p>1e-12)?normalizedBands(current.bandPowers):null,ref=reference?.bands;
  const comparable=!!(current&&reference&&Math.min(current.nyquist,20000)===Math.min(reference.nyquist,20000));
+ const suggestions=live&&ref&&comparable?bands.map(([name,,hi],i)=>({name,delta:ref[i]-live[i],hi})).filter(x=>x.hi<=current.nyquist&&Math.abs(x.delta)>=8).sort((a,b)=>Math.abs(b.delta)-Math.abs(a.delta)).slice(0,2):[];
+ $('eqAdvice').textContent=suggestions.length?suggestions.map(x=>x.name+': audition a gentle '+(x.delta>0?'boost':'cut')).join(' · ')+'. Level match first; band shares are not EQ gain values.':live&&ref&&comparable?'No large normalized band differences in this frame.':'Load a comparable reference for tonal balance suggestions.';
  [...$('bandBalance').children].forEach((row,i)=>{const v=live?.[i]??0;row.querySelector('i').style.width=v+'%';const marker=row.querySelector('b');marker.style.display=ref&&bands[i][2]<=reference.nyquist?'block':'none';marker.style.left=clamp(ref?.[i]??0,0,99.5)+'%';row.querySelector('strong').textContent=live&&bands[i][2]<=current.nyquist?v.toFixed(0)+'%':'—';const delta=row.querySelector('.delta');const diff=v-(ref?.[i]??0);delta.textContent=live&&ref&&comparable&&bands[i][2]<=current.nyquist?(diff>=0?'+':'')+diff.toFixed(0)+'pp':'—';delta.title=ref?'Reference '+ref[i].toFixed(1)+'%':'';});
 }
 async function loadReference(file){
- const id=++refGeneration;reference=null;updateBands();$('refRange').textContent=$('refRms').textContent='—';
+ const id=++refGeneration;reference=null;setReferencePitch([]);updateBands();$('refRange').textContent=$('refRms').textContent='—';
  if(!file.size||file.size>60*1024*1024){$('refStatus').textContent='Choose an audio file smaller than 60 MB.';return;}
  $('refStatus').textContent='Analyzing '+file.name+'…';let decoder;
  try{
@@ -86,13 +91,12 @@ async function loadReference(file){
   const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
   const AC=window.AudioContext||window.webkitAudioContext;if(!Offline&&!AC)throw Error('Web Audio is unavailable.');
   // Offline decode does not claim an output-device context just to read a reference.
-  decoder=Offline?new Offline(1,1,48000):new AC();
-  const bytes=await file.arrayBuffer();if(id!==refGeneration)return;
-  const audio=await decoder.decodeAudioData(bytes);if(id!==refGeneration)return;
+  let audio=await readWavPrefix(file);if(id!==refGeneration)return;
+  if(!audio){decoder=Offline?new Offline(1,1,48000):new AC();const bytes=await file.arrayBuffer();if(id!==refGeneration)return;audio=await decoder.decodeAudioData(bytes);}if(id!==refGeneration)return;
   if(audio.duration>300||audio.numberOfChannels>8)throw Error('Reference exceeds supported duration or channel limit.');
   const sr=audio.sampleRate,n=frameSizeForRate(sr),end=Math.min(audio.length,Math.floor(sr*30)),channels=Array.from({length:audio.numberOfChannels},(_,i)=>audio.getChannelData(i));
   if(end<1024)throw Error('Reference is too short.');
-  const frames=Math.min(90,Math.max(1,Math.ceil(end/n))),sum=new Float64Array(160),bp=Array(7).fill(0),notes=[];
+  const frames=Math.min(240,Math.max(1,Math.ceil(end/sr*8))),sum=new Float64Array(160),bp=Array(7).fill(0),notes=[],melody=[];
   let rmsPower=0,count=0;
   for(let i=0;i<frames;i++){
    const start=Math.floor(i*Math.max(0,end-n)/Math.max(1,frames-1)),data=new Float32Array(n);
@@ -100,12 +104,12 @@ async function loadReference(file){
    const spec=spectrum(data,sr);if(spec.rmsDb>-75){
     const p=logProfile(spec);for(let k=0;k<p.length;k++)sum[k]+=10**(p[k]/10);
     spec.bandPowers.forEach((x,k)=>bp[k]+=x);rmsPower+=10**(spec.rmsDb/10);count++;
-    const r=estimate(data,sr);if(r)notes.push(69+12*Math.log2(r.hz/440));
+    const r=estimateForMode(data,sr,'vocal');if(r){notes.push(69+12*Math.log2(r.hz/440));melody.push({t:(start+n/2)/sr,hz:r.hz});}
    }
    if(i%5===0){await new Promise(resolve=>setTimeout(resolve,0));if(id!==refGeneration)return;}
   }
   if(!count)throw Error('No usable audio above the silence threshold.');
-  reference={profile:Float32Array.from(sum,v=>10*Math.log10(Math.max(v/count,1e-16))),bands:normalizedBands(bp),nyquist:sr/2};
+  setReferencePitch(melody);reference={profile:Float32Array.from(sum,v=>10*Math.log10(Math.max(v/count,1e-16))),bands:normalizedBands(bp),nyquist:sr/2};
   $('refStatus').textContent=file.name+' · '+Math.min(30,audio.duration).toFixed(1)+' s sample · '+count+' active frames';
   $('refRange').textContent=notes.length?note(Math.round(Math.min(...notes)))+' – '+note(Math.round(Math.max(...notes))):'No clear pitch';
   $('refRms').textContent=(10*Math.log10(rmsPower/count)).toFixed(1)+' dBFS';updateBands();
@@ -159,6 +163,15 @@ function drawVoice(now){
  for(let s=0;s<=8;s+=2){const xx=x(now-s);c.fillStyle='#91a6ba';c.fillText(s===0?'NOW':'−'+s+'s',Math.min(xx,right-22),h-5);}
  let prev=null;for(const p of voice){if(!p.hz){prev=null;continue;}const xx=x(p.t);c.strokeStyle='#ffc477';c.beginPath();c.moveTo(xx-2,y(p.target));c.lineTo(xx+2,y(p.target));c.stroke();if(prev&&p.t-prev.t<.2){c.strokeStyle='#43d8f7';c.lineWidth=2;c.beginPath();c.moveTo(x(prev.t),y(prev.midi));c.lineTo(xx,y(p.midi));c.stroke();}prev=p;}
 }
+function drawVocalStrobe(now){
+ const dt=Math.min(.1,(now-lastStrobe)/1000||0);lastStrobe=now;if(view!=='vocal')return;
+ const active=Number.isFinite(vocalErr),reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+ if(active&&!reduced){const drift=vocalGoalHz*Math.expm1(Math.LN2*vocalErr/1200);vocalPhase=(vocalPhase+clamp(drift*($('vocalMagnify').checked?12:1),-8,8)*dt)%1;}
+ const {c,w,h}=canvas($('vocalStrobe'));for(let row=0;row<3;row++){const period=36-row*6,offset=((vocalPhase*(row+1)*period)%period+period)%period,y=row*h/3+2;
+ c.fillStyle='#10272a';c.fillRect(0,y,w,h/3-4);c.fillStyle=active?'#78e4c2':'#244340';for(let x=offset-period;x<w;x+=period)c.fillRect(x,y,period*.42,h/3-4);}
+ c.fillStyle='#d7fff0';c.fillRect(w/2-1,0,2,h);
+}
 export function drawStudio(now){
+ drawVocalStrobe(now);
  if(now-lastRender<70)return;lastRender=now;drawSpectrum();drawWaterfall();drawWave();drawVoice(now/1000);
 }

@@ -59,3 +59,11 @@ Scope: all browser modules, DSP math, audio capture and teardown, worker messagi
 ## Limitations
 
 Monophonic pitch only; dense chords/mixes and weak fundamentals can still be ambiguous. Guitar attack/sustain classification is approximate and includes frame latency. Spectrum uses mono peak-amplitude bins and relative band energy, not LUFS, true peak, SPL or calibrated analog measurements. Vocal accuracy is relative to selected note/scale, not singing quality. Browser decoders and microphones differ. No claim of hardware-level certified precision. Real-device and reference-recording validation is outstanding.
+
+## v1.2.0 implementation follow-up
+- Added vocal digital cents, needle and strobe; silence/source changes clear current indication.
+- Added repeated capture, constrained sweetener fit, partial stiffness estimate, stable-frame median deviation, calibration and local device profiles.
+- Added reference pitch DTW and signed error heatmap, separate timing/pitch measures, stereo and mastering estimates, EQ audition guidance and session exports.
+- Added cached FFT tables, conditional pitch bypass, bounded PCM/float WAV prefix reads, versioned offline app shell and Playwright Chromium/Firefox/WebKit workflow.
+- New pure-math tests cover calibration, stability, fitting, alignment, stereo, interpolated peak, K-weighted level scaling, WAV prefix and partials. 22 test groups pass locally.
+- Remaining limitations: hardware/mobile validation and profiling require real devices; compressed audio still uses bounded full decoding; meter implementation is approximate rather than certified; no statistical confidence interval calibration is claimed (frame MAD is a robustness indicator). Browser workflow results are tracked separately in Actions.

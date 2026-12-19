@@ -1,3 +1,5 @@
+import {Analysis} from './analysis.js';
+import {initLab,syncLab,acceptLab,resetLab} from './lab.js';
 import {cents,frequency,note,targets,tunings,sweeteners,estimateForMode,PluckTracker} from './dsp.js';
 import {spectrum} from './spectrum.js';
 import {initStudio,acceptStudio,resetStudio,drawStudio,getView,clearLiveStudio} from './studio.js';
@@ -8,7 +10,8 @@ const fmt=v=>Number.isFinite(v)?(v>=0?'+':'')+v.toFixed(1)+' ¢':'—';
 let offsets=[...sweeteners.equal], selection='auto', lastString=-1, done=new Set(), history=[], tracker=new PluckTracker();
 let fileAudio,fileUrl;
 let ctx,stream,source,node,muted,worker,timer,osc,toneGain,session=0,mode='off',latest=null,phase=0,lastDraw=0,strobeError=NaN,strobeFreq=0;
-const gate=new FrameGate();
+const gate=new FrameGate(),fallbackEngine=new Analysis();
+let meterEpoch=0,labReady=false;
 let toneRequest=0, toneCtx;
 const a=()=>clamp(Number($('reference').value)||440,400,480);
 const capo=()=>clamp(Math.round(Number($('capo').value)||0),0,12);
@@ -20,7 +23,7 @@ try{const saved=JSON.parse(localStorage.getItem('truetuner-v1'));if(saved){for(c
 if(!tunings[$('tuning').value])$('tuning').value='standard';
 for(const k of ['sweet','tracking','tolerance'])if(!$(k).value)$(k).selectedIndex=0;
 $('reference').value=a();$('capo').value=capo();$('clock').value=clock();
-function configChanged(){gate.invalidate();tracker.reset();history=[];done.clear();latest=null;lastString=-1;renderStrings();renderOffsets();idle();persist();}
+function configChanged(){gate.invalidate();tracker.reset();history=[];done.clear();latest=null;lastString=-1;renderStrings();renderOffsets();idle();persist();if(labReady){syncLab();resetLab();}meterEpoch++;}
 function renderStrings(){
  const ts=getTargets(),root=$('strings');root.style.setProperty('--n',ts.length);root.textContent='';
  ts.forEach((t,i)=>{const b=document.createElement('button');b.className='string';b.innerHTML='<small>'+ (ts.length-i)+'</small><b>'+note(t.midi)+'</b><small>'+fmt(t.offset)+'</small>';b.addEventListener('click',()=>{selection=i;configChanged();});root.append(b);});
@@ -83,24 +86,27 @@ function dropWorker(){
  const old=worker;worker=null;
  if(old){old.onmessage=null;old.onerror=null;old.onmessageerror=null;old.terminate();}
 }
-function send(frame,sr,t,id){
+function send(frame,sr,t,id,left=null,right=null){
  if(id!==session)return;
  // AUDIT: timeout or error falls back to the main-thread engine; reject stale tokens.
  const now=performance.now();
  if(gate.expired(now)){dropWorker();gate.invalidate();}
  const token=gate.begin(id,now);if(!token)return;
  const requestedMode=getView();
- if(worker){try{worker.postMessage({frame,sr,t,token,mode:requestedMode},[frame.buffer]);return;}catch{dropWorker();}}
- try{if(frame.byteLength)receive(estimateForMode(frame,sr,requestedMode),spectrum(frame,sr),t);}
+ const payload={frame,left,right,sr,t,token,mode:requestedMode,epoch:meterEpoch,harmonics:$('harmonics').checked};
+ if(worker){try{worker.postMessage(payload,[frame.buffer,...(left&&right?[left.buffer,right.buffer]:[])]);return;}catch{dropWorker();meterEpoch++;payload.epoch=meterEpoch;}}
+ try{if(frame.byteLength){const x=fallbackEngine.analyze(payload);receive(x.result,x.spectral,t,x.metrics);}}
  catch(error){console.warn('Audio analysis skipped:',error);}
  finally{gate.finish(token);}
 }
-function receive(result,spectral,t){
- accept(result,t);acceptStudio(spectral,result?{...result,hz:result.hz*(1+clock()/1e6)}:null,t,a());
+function receive(result,spectral,t,metrics){
+ const corrected=result?{...result,hz:result.hz*(1+clock()/1e6)}:null;
+ if(getView()==='guitar')accept(result,t);acceptStudio(spectral,corrected,t,a());acceptLab(result,corrected,spectral,t,metrics,getView());
 }
 function clearCurrent(){
+ if(node?.port)node.port.postMessage({reset:true});
  // AUDIT: invalidate queued frames as soon as playback stops or seeks.
- gate.invalidate();tracker.reset();latest=null;lastString=-1;idle();highlight();clearLiveStudio();
+ gate.invalidate();tracker.reset();latest=null;lastString=-1;idle();highlight();clearLiveStudio();resetLab(true);meterEpoch++;
 }
 function stop(){
  // AUDIT: synchronous ownership transfer before asynchronous context close.
@@ -112,12 +118,12 @@ function stop(){
  for(const n of [source,node,muted])try{n?.disconnect();}catch{}
  stream?.getTracks().forEach(t=>t.stop());stream=null;source=node=muted=null;
  stopTone();const closing=ctx;ctx=null;if(closing&&closing.state!=='closed')closing.close().catch(()=>{});
- tracker.reset();resetStudio();latest=null;history=[];done.clear();idle();lastString=-1;highlight();connection('Microphone off');$('mic').textContent='Enable microphone';$('demo').textContent='Try simulated pluck';
+ tracker.reset();resetStudio();resetLab();meterEpoch++;latest=null;history=[];done.clear();idle();lastString=-1;highlight();connection('Microphone off');$('mic').textContent='Enable microphone';$('demo').textContent='Try simulated pluck';
 }
 function setupWorker(){
  try{
   const active=new Worker(new URL('./worker.js',import.meta.url),{type:'module'});worker=active;
-  active.onmessage=({data})=>{if(worker!==active||!gate.finish(data.token))return;if(data.error){dropWorker();return;}receive(data.result,data.spectral,data.t);};
+  active.onmessage=({data})=>{if(worker!==active||!gate.finish(data.token))return;if(data.error){dropWorker();return;}receive(data.result,data.spectral,data.t,data.metrics);};
   const recover=()=>{if(worker===active){dropWorker();gate.invalidate();}};active.onerror=recover;active.onmessageerror=recover;
  }catch{worker=null;}
 }
@@ -125,7 +131,7 @@ async function startMic(){
  stop();const id=session;mode='starting';$('mic').textContent='Cancel';connection('Requesting microphone…');
  try{
   if(!navigator.mediaDevices?.getUserMedia)throw Error('Microphone requires HTTPS or localhost.');
-  const audio={echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1};if($('device').value)audio.deviceId={exact:$('device').value};
+  const audio={echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:{ideal:2}};if($('device').value)audio.deviceId={exact:$('device').value};
   const AC=window.AudioContext||window.webkitAudioContext;if(!AC)throw Error('Web Audio is unavailable.');
   // Open from the click gesture (mobile Safari); request permission without
   // waiting for resume, so a suspended context cannot deadlock the prompt.
@@ -135,7 +141,7 @@ async function startMic(){
   source=ctx.createMediaStreamSource(stream);muted=ctx.createGain();muted.gain.value=0;muted.connect(ctx.destination);setupWorker();
   try{
    await ctx.audioWorklet.addModule(new URL('./processor.js',import.meta.url));if(id!==session)return;
-   node=new AudioWorkletNode(ctx,'capture-input',{channelCount:1,channelCountMode:'explicit'});node.port.onmessage=({data})=>send(data.frame,data.sr,data.t,id);source.connect(node);node.connect(muted);
+   node=new AudioWorkletNode(ctx,'capture-input',{channelCountMode:'max'});node.port.onmessage=({data})=>send(data.frame,data.sr,data.t,id,data.left,data.right);source.connect(node);node.connect(muted);
   }catch(e){if(id!==session)return;node=ctx.createAnalyser();node.fftSize=frameSizeForRate(ctx.sampleRate);source.connect(node);node.connect(muted);timer=setInterval(()=>{if(id!==session)return;const frame=new Float32Array(node.fftSize);node.getFloatTimeDomainData(frame);send(frame,ctx.sampleRate,ctx.currentTime,id);},55);}
   mode='mic';$('stopInput').hidden=false;$('mic').textContent='Stop microphone';connection('Listening · '+(ctx.sampleRate/1000).toFixed(1)+' kHz',true);
   stream.getAudioTracks()[0].addEventListener('ended',()=>{if(id===session)stop();});
@@ -173,8 +179,10 @@ $('audioFile').onchange=async()=>{
   fileUrl=URL.createObjectURL(file);fileAudio=new Audio(fileUrl);fileAudio.controls=true;fileAudio.preload='metadata';fileAudio.volume=1;
   const name=document.createElement('span');name.textContent=file.name;$('filePlayer').append(name,fileAudio);$('filePlayer').hidden=false;
   source=ctx.createMediaElementSource(fileAudio);source.connect(ctx.destination);
-  node=ctx.createAnalyser();node.fftSize=frameSizeForRate(ctx.sampleRate);source.connect(node);muted=ctx.createGain();muted.gain.value=0;node.connect(muted);muted.connect(ctx.destination);
-  setupWorker();timer=setInterval(()=>{if(id!==session||!fileAudio||fileAudio.paused||fileAudio.ended||fileAudio.seeking)return;const frame=new Float32Array(node.fftSize);node.getFloatTimeDomainData(frame);send(frame,ctx.sampleRate,ctx.currentTime,id);},55);
+  muted=ctx.createGain();muted.gain.value=0;muted.connect(ctx.destination);setupWorker();
+  try{await ctx.audioWorklet.addModule(new URL('./processor.js',import.meta.url));if(id!==session)return;
+   node=new AudioWorkletNode(ctx,'capture-input',{channelCountMode:'max'});node.port.onmessage=({data})=>{if(fileAudio&&!fileAudio.paused&&!fileAudio.ended&&!fileAudio.seeking)send(data.frame,data.sr,data.t,id,data.left,data.right);};source.connect(node);node.connect(muted);
+  }catch{if(id!==session)return;node=ctx.createAnalyser();node.fftSize=frameSizeForRate(ctx.sampleRate);source.connect(node);node.connect(muted);timer=setInterval(()=>{if(id!==session||!fileAudio||fileAudio.paused||fileAudio.ended||fileAudio.seeking)return;const frame=new Float32Array(node.fftSize);node.getFloatTimeDomainData(frame);send(frame,ctx.sampleRate,ctx.currentTime,id);},55);}
   fileAudio.onplay=()=>{if(id===session)connection('Playing audio file · '+(ctx.sampleRate/1000).toFixed(1)+' kHz',true);};
   fileAudio.onpause=()=>{if(id===session){clearCurrent();connection('Audio paused');}};
   fileAudio.onended=()=>{if(id===session){clearCurrent();connection('Audio finished');}};
@@ -226,4 +234,6 @@ function draw(now){
  drawStudio(now);requestAnimationFrame(draw);
 }
 window.addEventListener('pagehide',()=>{stop();});
-initStudio(()=>{clearCurrent();history=[];});renderStrings();renderOffsets();idle();requestAnimationFrame(draw);
+initStudio(()=>{clearCurrent();resetLab();history=[];});initLab({targets:getTargets,a,capo,clock,applyClock:v=>{$('clock').value=Math.round(v);configChanged();},applyOffsets:vs=>{offsets=getTargets().map((x,i)=>vs[i]??x.offset);$('sweet').value='custom';configChanged();},resetMeter:()=>{meterEpoch++;gate.invalidate();}});labReady=true;renderStrings();renderOffsets();idle();requestAnimationFrame(draw);
+
+if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('./sw.js').catch(()=>{});

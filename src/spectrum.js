@@ -5,23 +5,26 @@ export const bands = [
  ['Presence',2000,5000],['Brilliance',5000,10000],['Air',10000,20000]
 ];
 export const db = x=>20*Math.log10(Math.max(Number.isFinite(x)?x:0,1e-8));
+// Cache Hann and twiddle tables by FFT length; bounded by supported powers of two.
+const tables=new Map();
+function table(n){if(!tables.has(n)){const win=Float64Array.from({length:n},(_,i)=>.5-.5*Math.cos(2*Math.PI*i/n)),cos=Float64Array.from({length:n/2},(_,i)=>Math.cos(-2*Math.PI*i/n)),sin=Float64Array.from({length:n/2},(_,i)=>Math.sin(-2*Math.PI*i/n));tables.set(n,{win,cos,sin});}return tables.get(n);}
 export function spectrum(input,sr){
  const n=input?.length??0;
  if(n<2||n>131072||(n&(n-1))!==0||!Number.isFinite(sr)||sr<=0)throw Error('FFT requires a power-of-two frame and a valid sampling rate.');
- const re=new Float64Array(n),im=new Float64Array(n);
+ const re=new Float64Array(n),im=new Float64Array(n),{win,cos,sin}=table(n);
  let sum=0,squares=0,peak=0,clips=0,mean=0;
  for(let i=0;i<n;i++){
   const x=Number.isFinite(input[i])?input[i]:0;mean+=x;squares+=x*x;peak=Math.max(peak,Math.abs(x));if(Math.abs(x)>=.999)clips++;
  }
  mean/=n;
- for(let i=0;i<n;i++){const w=.5-.5*Math.cos(2*Math.PI*i/n);re[i]=((Number.isFinite(input[i])?input[i]:0)-mean)*w;sum+=w;}
+ for(let i=0;i<n;i++){const w=win[i];re[i]=((Number.isFinite(input[i])?input[i]:0)-mean)*w;sum+=w;}
  for(let i=1,j=0;i<n;i++){let bit=n>>1;for(;j&bit;bit>>=1)j^=bit;j^=bit;if(i<j)[re[i],re[j]]=[re[j],re[i]];}
  for(let len=2;len<=n;len*=2){
-  const ang=-2*Math.PI/len,wr=Math.cos(ang),wi=Math.sin(ang);
-  for(let i=0;i<n;i+=len){let c=1,s=0;for(let j=0;j<len/2;j++){
+  const stride=n/len;
+  for(let i=0;i<n;i+=len){for(let j=0;j<len/2;j++){const c=cos[j*stride],s=sin[j*stride];
    const k=i+j,l=k+len/2,r=re[l]*c-im[l]*s,v=re[l]*s+im[l]*c;
    re[l]=re[k]-r;im[l]=im[k]-v;re[k]+=r;im[k]+=v;
-   const next=c*wr-s*wi;s=s*wr+c*wi;c=next;
+
   }}
  }
  const magnitude=new Float32Array(n/2+1),power=new Float32Array(n/2+1),hzPerBin=sr/n;

@@ -40,3 +40,24 @@ Enable Pages in the repository settings using GitHub Actions as the source, then
 
 ## Audited release v1.1.1
 See [AUDIT.md](AUDIT.md) for findings, inline change locations, test results and outstanding improvements. The capture size scales with the context rate; low strings are not forced into a short high-rate frame. Vocal mode estimates a shorter recent window and uses capture timestamps for vibrato. Reference files are limited to 60 MB, five minutes and up to eight decoded channels; the first 30 seconds are sampled. A mono downmix may cancel anti-phase stereo content. The digital readout does not replace calibrated test hardware.
+
+## v1.2.0 — studio precision upgrade
+- Vocal studio: signed cents (0.1-cent display), ±50-cent needle and three-band virtual strobe, with optional 12× magnification. The display drift follows measured frequency error with visual speed limiting to avoid motion aliasing; reduced-motion preferences disable motion.
+- Intonation: measure open and 12th-fret notes repeatedly, compare octave error and fit a conservative per-string compromise (±5 cents). Only measured strings change. This is an original heuristic, not a commercial sweetener or substitute for saddle adjustment.
+- Clock: compare at least three stable readings at two different independently generated frequencies; reject inconsistent or out-of-range corrections and save named profiles locally.
+- Reference matching: bounded dynamic time warping on voiced pitch points; separately report cent deviation and phrase-relative time displacement, with a signed heatmap. Compare the same isolated melody; no singer identification or quality judgment.
+- Mastering: stereo L/R and M/S RMS, phase correlation, K-weighted momentary/short-term/integrated estimated LUFS, 4× cubic interpolated peak estimate, band-balance suggestions, and DSP timing. These estimates are **not** certified ITU-R BS.1770/EBU R128 meters. The loudness accumulator resets after discontinuities and measures received frames only; a mono fallback is supported.
+- PCM and float WAV references use bounded prefix reading; compressed formats retain metadata/size limits and browser full-file decode. FFT trigonometric tables are cached; engineering mode skips pitch analysis when harmonics are off.
+- Session CSV/JSON export excludes raw audio; numbered local readings are bounded. Installable/offline PWA caches only the app shell after an online visit. When updating, close all app tabs then reopen to activate the next offline version.
+
+### Physical validation checklist
+1. Use an independently calibrated signal generator or interface loopback, disable automatic gain and use fixed input settings.
+2. Test 82.4, 110, 220, 440 and 880 Hz at ±0.1, ±0.5, ±1 and ±5 cents; capture at least five stable readings per condition. Log signed error, absolute error, median and 95th percentile.
+3. Test 44.1/48/96 kHz and repeat with guitar attacks, light/heavy plucks and sustained vowels. Compare with an independently calibrated hardware tuner, not the app's own tone generator.
+4. Check microphone permission/revocation and offline playback on physical iOS/Android devices. Compare loudness and peak with a certified meter using EBU test material. Document failures and device/sample-rate metadata.
+5. Automated tests are not a substitute for these physical tests.
+
+### Research/technical references
+- ITU-R BS.1770 (loudness and true peak): https://www.itu.int/rec/R-REC-BS.1770/
+- EBU R128 (loudness normalisation): https://tech.ebu.ch/publications/r128
+- Web Audio API: https://www.w3.org/TR/webaudio/
