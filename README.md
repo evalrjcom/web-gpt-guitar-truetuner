@@ -5,7 +5,7 @@ An original, dependency-free, client-side guitar and bass tuner designed for Git
 Open the GitHub Pages site over HTTPS; grant microphone permission. Local development: `npm start` and visit http://localhost:8080. Use a direct audio interface for the cleanest signal. Play one string at a time. Simulated pluck mode exercises the same DSP without microphone access.
 
 ## Engineering
-- AudioWorklet capture (8192 samples, 2048-sample hop), muted output to avoid feedback, worker-based analysis. AnalyserNode fallback.
+- AudioWorklet capture (adaptive 8192–32768 samples; quarter-frame hop), muted output to avoid feedback, worker-based analysis. AnalyserNode fallback.
 - YIN-style cumulative normalized difference period estimate; parabolic lag interpolation; harmonic phase-advance refinement on overlapping Hann-windowed blocks. Fundamental preferred over potentially inharmonic partials.
 - Virtual four-band strobe integrates calculated frequency error against the reference; switching off magnification gives unscaled beat drift. This is a digital, calculated display, not an optical/mechanical strobe.
 - Attack (first 200 ms of accepted frames), settling (200–320 ms), sustain (after 320 ms), median estimates, amplitude-based re-pluck detection. These are approximate windows and include analysis latency.
@@ -28,7 +28,7 @@ Enable Pages in the repository settings using GitHub Actions as the source, then
 
 ## Studio edition v1.1.0
 - Three workspaces: Guitar Tuner, Vocal Studio, Sound Engineering. Select **Enable microphone**, **Open audio**, or **Try demo**; demo is synthetic and requires no permission.
-- Real-time 8192-point single-sided Hann FFT in the DSP worker, logarithmic spectrum, frequency range selection, peak hold, freeze, harmonic markers, live waveform, rolling spectrogram, dominant frequency and spectral centroid.
+- Real-time adaptive 8192–32768-point single-sided Hann FFT in the DSP worker, logarithmic spectrum, frequency range selection, peak hold, freeze, harmonic markers, live waveform, rolling spectrogram, dominant frequency and spectral centroid.
 - Sample peak and RMS in dBFS, crest factor, peak hold and clipping indicator. These are mono digital sample measurements, not true peak, LUFS, SPL, calibrated loudness, or a substitute for a professional stereo mastering meter.
 - Vocal mode: chromatic/major/minor scale or explicit fixed-note target, live pitch contour, observed range, mean absolute cent error, voiced-frame accuracy within the chosen tolerance, approximate vibrato rate and depth. No judgment of artistic vocal quality; mixed tracks may not provide reliable fundamental estimates.
 - Local audio file playback/analysis and a separate reference upload. Comparison computes average energy from up to 90 sampled FFT windows in the first 30 seconds, ignoring near-silent frames, then displays spectral curve, relative frequency-band power, live versus reference percentage-point difference, reference RMS, and approximate monophonic reference pitch range. Relative-level view normalizes each spectrum to its own maximum bin. No celebrity datasets, identity inference, or melody/time alignment.
@@ -37,3 +37,6 @@ Enable Pages in the repository settings using GitHub Actions as the source, then
 ### Additional research
 - MDN AnalyserNode frequency bin relationships: https://developer.mozilla.org/en-US/docs/Web/API/AnalyserNode/frequencyBinCount
 - UCSD, Physics of Music — The Voice: https://msp.ucsd.edu/syllabi/170.13f/course-notes/node5.html
+
+## Audited release v1.1.1
+See [AUDIT.md](AUDIT.md) for findings, inline change locations, test results and outstanding improvements. The capture size scales with the context rate; low strings are not forced into a short high-rate frame. Vocal mode estimates a shorter recent window and uses capture timestamps for vibrato. Reference files are limited to 60 MB, five minutes and up to eight decoded channels; the first 30 seconds are sampled. A mono downmix may cancel anti-phase stereo content. The digital readout does not replace calibrated test hardware.

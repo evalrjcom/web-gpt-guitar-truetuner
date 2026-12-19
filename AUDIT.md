@@ -1,0 +1,61 @@
+# TrueTuner Studio — v1.1.1 source audit
+
+Scope: all browser modules, DSP math, audio capture and teardown, worker messaging, microphone/file/reference paths, UI state, FFT rendering, tests and Pages build. The changes are annotated inline with AUDIT comments or function-level descriptions. Only synthetic signals and software checks establish the numerical results below; physical instrument/mic and heterogeneous browser testing remain separate.
+
+## Corrected findings
+
+| Priority | Finding | Correction / location |
+|---|---|---|
+| High | Asynchronous stop completed after a replacement input started, allowing stale UI or context transitions. | Synchronous teardown and source generation in `app.js`; all asynchronous opening stages check ownership. |
+| High | A late worker reply could update a new mode, source or paused file; an exception could leave capture busy indefinitely. | `lifecycle.js` frame tokens with sequence, source and epoch, stale-reply rejection, worker timeout/error recovery, acknowledgment in `worker.js`. |
+| High | Fixed 8192 samples shortened bass analysis at high sample rates (E1 could disappear at 192 kHz). | `capture.js` adaptive 8192/16384/32768 frames and quarter-frame hop in worklet; fallback analyser and reference processing use the same sizing. |
+| High | Weak fundamental plus dominant second harmonic could report the octave above the actual pitch. | `dsp.js` conservative integer-multiple lag check; pure-sine regression prevents blind octave-down correction. Ambiguous missing-fundamental mixtures remain difficult. |
+| High | Phase refinement with fewer than four cycles in its Hann window could bias 35 Hz estimates despite a strong period match. | Fall back to the reliable lag estimate for that condition. |
+| Medium | Long pitch window attenuated vocal modulation, and wall-clock receive times distorted vibrato. | Mode-specific shorter estimate and audio capture timestamps; reject insufficient, discontinuous or nonfinite samples. |
+| Medium | Paused, ended, seeking or failed file could leave prior live meters/pitch visible. | Clear present-tense readouts and invalidate pending frames; preserve explicit spectrum freeze, reference and completed vocal stats on pause. |
+| Medium | Tone startup/stop could race; ended oscillators retained idle contexts. | Request cancellation, separate standalone tone context, disconnect and close when finished. |
+| Medium | Stale pitch/attack displays and wrong manual-target note label; unlocked tracking showed false precision before ready. | Reset upon pitch loss; detected note from actual frequency, hide unready numerical error/needle, segment pitch trail across gaps. |
+| Medium | Log-spectrum intervals included neighboring FFT bins; relative normalization turned silence into an apparent full-level line. | Proper bin selection, native Nyquist bounds, silence suppression and input guards. |
+| Medium | Reference decoder allocated entire arbitrarily long compressed inputs and could occupy a playback context. | Metadata preflight, 60 MB/5-minute limit, offline decode when supported, channel limit and generation cancellation. |
+| Medium | Frequency band comparisons could treat unavailable Nyquist bands as real zero energy. | Identify unavailable bands, suppress reference deltas where bandwidth differs, guard silent/invalid power. |
+| Low | Meter color scaled with bar height, misleading quiet signals; waterfall repainted unnecessarily when idle. | Fixed absolute dB gradient clipped to actual level; cache waterfall palette and skip unchanged rendering. |
+| Low | Invalid saved combinations and malformed numerical input could affect targeting or analysis. | Clamp/sanitize settings, FFT and pitch inputs; reject duplicate/nonfinite vibrato capture timestamps. |
+| Defense-in-depth | No explicit browser content policy. | Restrict scripts, workers, network destinations and media to the site/local blob; no external dependencies or audio uploads. |
+
+## Verification
+
+- `npm test`: 15/15 groups pass. The original 135 ideal harmonic fixtures still run; worst error ~0.105 cents on that grid, not a certified accuracy claim.
+- New fixture grid: 35, 41.2 and 82.4 Hz at 44.1, 48, 88.2, 96, 176.4 and 192 kHz; all under 0.6 cents on the synthetic grid.
+- Strong second harmonic test, pure-sine no-false-octave regression, 5 Hz synthetic modulated vocal test; initial synthetic ±28-cent modulation estimates improved from ~17 to ~25 cents (still window/resampling dependent).
+- FFT amplitude/RMS/crest, Nyquist bounds, silence, DC/clip flag, invalid input and short-frame waveform checks.
+- Source generation gate rejects cancelled, duplicate and stale tokens; all JS modules parse and literal DOM IDs and imports resolve.
+- Pages workflow includes this document and runs tests before deployment.
+
+## Concise changelog
+
+- Fixed lifecycle races and stale data; recovered from worker errors.
+- Improved high-rate/low-frequency pitch and dominant harmonic handling.
+- Improved vocal modulation tracking and temporal validation.
+- Corrected FFT display, reference compatibility and meter presentation.
+- Bounded reference file decoding and reduced idle render cost.
+- Added 8 regression groups, versioned audit notes and restrictive content policy.
+
+## Prioritized improvements (not yet implemented)
+
+1. **P0 — Physical validation:** calibrated generator or audio-interface loopback at known ±0.1/0.5/1-cent offsets; validate tuning, drift, mechanical pluck attack and iOS/Android input permissions. Publish absolute and percentile error.
+2. **P1 — Browser integration CI:** Playwright on Chromium + Firefox + WebKit with synthetic WAV/permission fixtures, rapidly switch inputs, file pause/seek/resume, failed decoder, reference clear and UI layouts at 320–1920 px.
+3. **P1 — DSP profiling:** benchmark real mobile CPU load, use precomputed FFT tables and transfer/recycle frame buffers where worthwhile. Avoid costly phase refinement in sound-engineering mode when harmonics disabled.
+4. **P1 — Reference efficiency:** decode only a bounded prefix via streaming demux/WebCodecs or a proven container library; current decode still allocates all accepted PCM, metadata preflight is not a security boundary.
+5. **P2 — Calibration:** add calibrated frequency reference wizard, estimate sample clock offset with multiple stable tones; user-saved device profiles.
+
+## Innovation roadmap (proposed)
+
+- Instrument-specific bridge/12th-fret intonation assistant and repeated-pluck consistency measurement.
+- Adaptive sweetener fitting from user-recorded fretted notes, with constrained offsets and explicit comparison of equal vs custom temperament.
+- Vocal note-by-note reference alignment using dynamic time warping, melody error heatmap and independent timing/pitch scores; avoid singer identity claims.
+- Stereo signal analyzer (L/R, mid/side, correlation, true peak and standards-based loudness), reference-matched band suggestions, session CSV/JSON report.
+- Harmonic inharmonicity estimation, per-note confidence intervals, calibration history and offline/PWA operation.
+
+## Limitations
+
+Monophonic pitch only; dense chords/mixes and weak fundamentals can still be ambiguous. Guitar attack/sustain classification is approximate and includes frame latency. Spectrum uses mono peak-amplitude bins and relative band energy, not LUFS, true peak, SPL or calibrated analog measurements. Vocal accuracy is relative to selected note/scale, not singing quality. Browser decoders and microphones differ. No claim of hardware-level certified precision. Real-device and reference-recording validation is outstanding.

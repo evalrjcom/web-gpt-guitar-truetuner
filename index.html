@@ -3,7 +3,10 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#101720"><meta name="description" content="Precision guitar tuner with phase-refined pitch detection, strobe, and customized string offsets.">
-<title>TrueTuner — Precision Guitar Tuner</title>
+<title>TrueTuner Studio — Guitar, Vocal & Audio Analysis</title>
+<meta name="referrer" content="no-referrer">
+<!-- AUDIT: local audio is processed without external scripts or network uploads. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self'; media-src 'self' blob:; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="stylesheet" href="./style.css">
 </head>
 <body>
@@ -38,7 +41,7 @@
 <div class="analysis-metrics"><div><span>Initial attack</span><strong id="attack">—</strong></div><div><span>Settled sustain</span><strong id="sustain">—</strong></div><div><span>Pitch drop</span><strong id="drop">—</strong></div></div>
 <canvas id="history" role="img" aria-label="Pitch error history with attack and sustain"></canvas><div class="legend"><span><i class="amber"></i> Attack</span><span><i class="mint"></i> Sustain</span><span>0 ¢ = selected target</span></div>
 </section>
-<section class="panel guide"><h2>Precision notes</h2><ol><li>Choose your tuning and sweetener.</li><li>Enable audio and pluck one string lightly.</li><li>Wait for the sustain; turn until the bands stop drifting.</li><li>Recheck all strings after tuning.</li></ol><p>0.1-cent display resolution is not a hardware accuracy guarantee. Room noise, string stiffness, microphone processing and clock calibration affect results.</p><a href="./README.md">Technical notes &amp; validation</a></section>
+<section class="panel guide"><h2>Precision notes</h2><ol><li>Choose your tuning and sweetener.</li><li>Enable audio and pluck one string lightly.</li><li>Wait for the sustain; turn until the bands stop drifting.</li><li>Recheck all strings after tuning.</li></ol><p>0.1-cent display resolution is not a hardware accuracy guarantee. Room noise, string stiffness, microphone processing and clock calibration affect results.</p><a href="./README.md">Technical notes &amp; validation</a> · <a href="./AUDIT.md">Audit report</a></section>
 </div>
 <section id="vocalPanel" class="panel vocal-panel" hidden>
   <div class="panel-heading"><div><h2>Vocal pitch studio</h2><small>Monophonic pitch contour · scale or target note</small></div><button id="vocalClear">Reset session</button></div>
@@ -49,7 +52,7 @@
   <p class="hint">Use an isolated vocal. Vibrato estimates require a sustained, periodic pitch modulation. The score compares pitch with your selected target—not vocal quality or technique.</p>
 </section>
 <section class="studio-grid" id="studioGrid">
- <section class="panel analyzer"><div class="panel-heading"><div><h2>Real-time spectrum</h2><small id="fftInfo">8,192-point Hann FFT · log frequency</small></div><div class="plot-tools"><select id="range" aria-label="Spectrum frequency range"><option value="full">20 Hz – 20 kHz</option><option value="voice">60 Hz – 8 kHz</option><option value="low">20 – 500 Hz</option></select><button id="freeze" aria-pressed="false">Freeze</button></div></div>
+ <section class="panel analyzer"><div class="panel-heading"><div><h2>Real-time spectrum</h2><small id="fftInfo">Adaptive Hann FFT · log frequency</small></div><div class="plot-tools"><select id="range" aria-label="Spectrum frequency range"><option value="full">20 Hz – 20 kHz</option><option value="voice">60 Hz – 8 kHz</option><option value="low">20 – 500 Hz</option></select><button id="freeze" aria-pressed="false">Freeze</button></div></div>
  <div class="spectrum-display"><canvas id="spectrum" role="img" aria-label="Frequency spectrum showing live amplitude, peak hold and reference"></canvas><div class="chart-legend"><span><i class="dot cyan"></i>Live</span><span><i class="dot purple"></i>Peak hold</span><span><i class="dot gold"></i>Reference</span><span id="specUnits">dBFS / bin</span></div></div>
  <div class="plot-options"><label><input id="holdPeaks" type="checkbox" checked> Peak hold</label><label><input id="harmonics" type="checkbox" checked> Harmonics</label><label><input id="normalize" type="checkbox"> Relative level</label><button id="resetPeaks">Reset peaks</button></div>
  <div class="spectral-stats"><div><span>Dominant frequency</span><strong id="dominant">— Hz</strong></div><div><span>Spectral centroid</span><strong id="centroid">— Hz</strong></div><div><span>FFT bin spacing</span><strong id="resolution">— Hz</strong></div></div>
@@ -65,8 +68,8 @@
  <div class="ref-legend"><span><i class="dot cyan"></i>Current</span><span><i class="dot gold"></i>Reference average</span></div>
  <div class="band-heading"><span>Band</span><span>Energy share</span><span>Live</span><span>Δ ref.</span></div><div id="bandBalance"></div>
  <div class="reference-summary"><span>Reference pitch range (est.)</span><strong id="refRange">—</strong><span>Reference RMS</span><strong id="refRms">—</strong></div>
- <p class="hint">Band shares are relative energy, not an EQ prescription. Reference profile samples the first 30 seconds. Different rooms, microphones and source material affect comparisons.</p>
+ <p class="hint">Band shares are relative energy, not an EQ prescription. Comparisons require matching available bandwidth. Reference profile samples the first 30 seconds (max file 5 minutes / 60 MB). Different rooms, microphones and source material affect comparisons.</p>
  </section>
 </section>
-<footer>TrueTuner Studio · v1.1.0 <span>Local audio processing · No recordings uploaded</span></footer>
+<footer>TrueTuner Studio · v1.1.1 <span>Local audio processing · No recordings uploaded</span></footer>
 </main><script type="module" src="./src/app.js"></script></body></html>

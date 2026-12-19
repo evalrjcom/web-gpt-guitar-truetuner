@@ -22,7 +22,7 @@ jobs:
       - uses: actions/configure-pages@v5
       - run: |
           mkdir site
-          cp index.html style.css README.md site/
+          cp index.html style.css README.md AUDIT.md site/
           cp -r src site/
       - uses: actions/upload-pages-artifact@v3
         with:
