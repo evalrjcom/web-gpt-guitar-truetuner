@@ -1,5 +1,5 @@
 import {Analysis} from './analysis.js';
-import {initLab,syncLab,acceptLab,resetLab,clearTake} from './lab.js';
+import {initLab,syncLab,acceptLab,resetLab,clearTake,selectDeviceProfile} from './lab.js';
 import {cents,frequency,note,targets,tunings,sweeteners,PluckTracker} from './dsp.js';
 import {openWav,wavFrame} from './reference.js';
 import {initStudio,acceptStudio,resetStudio,drawStudio,getView,clearLiveStudio} from './studio.js';
@@ -12,7 +12,7 @@ let fileAudio,fileUrl;
 let ctx,stream,source,node,muted,worker,timer,osc,toneGain,session=0,mode='off',latest=null,phase=0,lastDraw=0,strobeError=NaN,strobeFreq=0;
 const gate=new FrameGate(),fallbackEngine=new Analysis();
 let meterEpoch=0,labReady=false,lastFrameAt=0,captureEpoch=0;
-let toneRequest=0, toneCtx;
+let toneRequest=0, toneCtx,micIdentity=null;
 const a=()=>clamp(Number($('reference').value)||440,400,480);
 const capo=()=>clamp(Math.round(Number($('capo').value)||0),0,12);
 const clock=()=>clamp(Number($('clock').value)||0,-1000,1000);
@@ -23,7 +23,7 @@ try{const saved=JSON.parse(localStorage.getItem('truetuner-v1'));if(saved){for(c
 if(!Object.hasOwn(tunings,$('tuning').value))$('tuning').value='standard';
 for(const k of ['sweet','tracking','tolerance'])if(!$(k).value)$(k).selectedIndex=0;
 $('reference').value=a();$('capo').value=capo();$('clock').value=clock();
-function configChanged(){gate.invalidate();tracker.reset();history=[];done.clear();latest=null;lastString=-1;renderStrings();renderOffsets();idle();persist();if(labReady){syncLab();resetLab();}meterEpoch++;}
+function configChanged(){gate.invalidate();tracker.reset();history=[];done.clear();latest=null;lastString=-1;renderStrings();renderOffsets();idle();persist();if(labReady){syncLab();resetLab();}resetAnalysisMeter();}
 function renderStrings(){
  const ts=getTargets(),root=$('strings');root.style.setProperty('--n',ts.length);root.textContent='';
  ts.forEach((t,i)=>{const b=document.createElement('button');b.className='string';b.innerHTML='<small>'+ (ts.length-i)+'</small><b>'+note(t.midi)+'</b><small>'+fmt(t.offset)+'</small>';b.addEventListener('click',()=>{selection=i;configChanged();});root.append(b);});
@@ -86,15 +86,15 @@ function dropWorker(){
  const old=worker;worker=null;
  if(old){old.onmessage=null;old.onerror=null;old.onmessageerror=null;old.terminate();}
 }
-function send(frame,sr,t,id,left=null,right=null){
+function send(frame,sr,t,id,left=null,right=null,loud=null){
  if(id!==session)return;
  // AUDIT: timeout or error falls back to the main-thread engine; reject stale tokens.
  const now=performance.now();
- if(gate.expired(now)){dropWorker();gate.invalidate();meterEpoch++;}
+ if(gate.expired(now)){dropWorker();gate.invalidate();}
  const token=gate.begin(id,now);if(!token)return;
  const requestedMode=getView();
- const payload={frame,left,right,sr,t,token,mode:requestedMode,epoch:meterEpoch,harmonics:$('harmonics').checked};
- if(worker){try{worker.postMessage(payload,[frame.buffer,...(left&&right?[left.buffer,right.buffer]:[])]);return;}catch{dropWorker();meterEpoch++;payload.epoch=meterEpoch;}}
+ const payload={frame,left,right,sr,t,token,mode:requestedMode,epoch:meterEpoch,harmonics:$('harmonics').checked,stereoSpectrum:$('stereoSpectrum').checked,loud};
+ if(worker){try{worker.postMessage(payload,[frame.buffer,...(left&&right?[left.buffer,right.buffer]:[])]);return;}catch{dropWorker();}}
  try{if(frame.byteLength){const x=fallbackEngine.analyze(payload);receive(x.result,x.spectral,t,x.metrics);}}
  catch(error){console.warn('Audio analysis skipped:',error);}
  finally{gate.finish(token);}
@@ -102,13 +102,14 @@ function send(frame,sr,t,id,left=null,right=null){
 function receive(result,spectral,t,metrics){
  if(mode==='mic'&&!lastFrameAt)connection('Listening · microphone',true);lastFrameAt=performance.now();
  const corrected=result?{...result,hz:result.hz*(1+(mode==='mic'?clock():0)/1e6)}:null;
- if(getView()==='guitar')accept(result,t);acceptStudio(spectral,corrected,t,a());acceptLab(result,corrected,spectral,t,metrics,getView(),mode);
+ if(getView()==='guitar')accept(result,t);acceptStudio(spectral,corrected,t,a(),metrics);acceptLab(result,corrected,spectral,t,metrics,getView(),mode);
 }
+function resetAnalysisMeter(){meterEpoch++;gate.invalidate();if(node?.port)node.port.postMessage({meterReset:true,meterEpoch});}
 function clearCurrent(){
- lastFrameAt=0;
- if(node?.port)node.port.postMessage({reset:true,epoch:++captureEpoch});
+ lastFrameAt=0;meterEpoch++;
+ if(node?.port)node.port.postMessage({reset:true,epoch:++captureEpoch,meterEpoch});
  // AUDIT: invalidate queued frames as soon as playback stops or seeks.
- gate.invalidate();tracker.reset();latest=null;lastString=-1;idle();highlight();clearLiveStudio();resetLab(true);meterEpoch++;
+ gate.invalidate();tracker.reset();latest=null;lastString=-1;idle();highlight();clearLiveStudio();resetLab(true);
 }
 function stop(preserveTake=true){
  // AUDIT: synchronous ownership transfer before asynchronous context close.
@@ -118,15 +119,15 @@ function stop(preserveTake=true){
  $('filePlayer').hidden=true;$('filePlayer').replaceChildren();$('audioFile').value='';$('stopInput').hidden=true;$('studioDemo').textContent='Try demo';
  dropWorker();
  for(const n of [source,node,muted])try{n?.disconnect();}catch{}
- stream?.getTracks().forEach(t=>t.stop());stream=null;source=node=muted=null;
+ stream?.getTracks().forEach(t=>t.stop());stream=null;micIdentity=null;source=node=muted=null;
  stopTone();const closing=ctx;ctx=null;if(closing&&closing.state!=='closed')closing.close().catch(()=>{});
  tracker.reset();resetStudio();resetLab(preserveTake!==false);meterEpoch++;latest=null;history=[];done.clear();idle();lastString=-1;highlight();connection('Microphone off');$('mic').textContent='Enable microphone';$('demo').textContent='Try simulated pluck';
 }
 function setupWorker(){
  try{
   const active=new Worker(new URL('./worker.js',import.meta.url),{type:'module'});worker=active;
-  active.onmessage=({data})=>{if(worker!==active||!gate.finish(data.token))return;if(data.error){dropWorker();meterEpoch++;return;}receive(data.result,data.spectral,data.t,data.metrics);};
-  const recover=()=>{if(worker===active){dropWorker();gate.invalidate();meterEpoch++;}};active.onerror=recover;active.onmessageerror=recover;
+  active.onmessage=({data})=>{if(worker!==active||!gate.finish(data.token))return;if(data.error){dropWorker();return;}receive(data.result,data.spectral,data.t,data.metrics);};
+  const recover=()=>{if(worker===active){dropWorker();gate.invalidate();}};active.onerror=recover;active.onmessageerror=recover;
  }catch{worker=null;}
 }
 async function startMic(){
@@ -140,11 +141,12 @@ async function startMic(){
   const opening=new AC();ctx=opening;opening.resume().catch(()=>{});
   const acquired=await navigator.mediaDevices.getUserMedia({audio});if(id!==session){acquired.getTracks().forEach(t=>t.stop());return;}stream=acquired;
   if(id!==session)return;
+  const actual=stream.getAudioTracks()[0]?.getSettings?.();micIdentity=actual?.deviceId?{device:actual.deviceId,rate:opening.sampleRate}:null;selectDeviceProfile(micIdentity);
   opening.resume().catch(()=>{});
   source=ctx.createMediaStreamSource(stream);muted=ctx.createGain();muted.gain.value=0;muted.connect(ctx.destination);setupWorker();
   try{
    await ctx.audioWorklet.addModule(new URL('./processor.js',import.meta.url));if(id!==session)return;
-   node=new AudioWorkletNode(ctx,'capture-input',{channelCountMode:'max'});captureEpoch=0;node.port.onmessage=({data})=>{if(data.epoch===captureEpoch)send(data.frame,data.sr,data.t,id,data.left,data.right);};source.connect(node);node.connect(muted);
+   node=new AudioWorkletNode(ctx,'capture-input',{channelCountMode:'max'});captureEpoch=0;node.port.postMessage({meterReset:true,meterEpoch});node.port.onmessage=({data})=>{if(data.epoch===captureEpoch&&data.meterEpoch===meterEpoch)send(data.frame,data.sr,data.t,id,data.left,data.right,data.loud);};source.connect(node);node.connect(muted);
   }catch(e){if(id!==session)return;node=ctx.createAnalyser();node.fftSize=frameSizeForRate(ctx.sampleRate);source.connect(node);node.connect(muted);timer=setInterval(()=>{if(id!==session||ctx.state!=='running')return;const frame=new Float32Array(node.fftSize);node.getFloatTimeDomainData(frame);send(frame,ctx.sampleRate,ctx.currentTime,id);},55);}
   mode='mic';$('stopInput').hidden=false;$('mic').textContent='Stop microphone';connection('Listening · '+(ctx.sampleRate/1000).toFixed(1)+' kHz',true);
   stream.getAudioTracks()[0].addEventListener('ended',()=>{if(id===session)stop();});
@@ -239,8 +241,8 @@ $('audioFile').onchange=async()=>{
    let lastWorklet=-Infinity;node=analyser;
    timer=setInterval(()=>{if(!active()||player.paused||player.ended||player.seeking||opening.state!=='running'||performance.now()-lastWorklet<350)return;const frame=new Float32Array(analyser.fftSize);analyser.getFloatTimeDomainData(frame);send(frame,opening.sampleRate,opening.currentTime,id);},55);
    try{await opening.audioWorklet.addModule(new URL('./processor.js',import.meta.url));if(!active())return;
-    node=new AudioWorkletNode(opening,'capture-input',{channelCountMode:'max'});captureEpoch=0;
-    node.port.onmessage=({data})=>{if(active()&&data.epoch===captureEpoch&&!player.paused&&!player.ended&&!player.seeking){lastWorklet=performance.now();send(data.frame,data.sr,data.t,id,data.left,data.right);}};source.connect(node);node.connect(muted);
+    node=new AudioWorkletNode(opening,'capture-input',{channelCountMode:'max'});captureEpoch=0;node.port.postMessage({meterReset:true,meterEpoch});
+    node.port.onmessage=({data})=>{if(active()&&data.epoch===captureEpoch&&data.meterEpoch===meterEpoch&&!player.paused&&!player.ended&&!player.seeking){lastWorklet=performance.now();send(data.frame,data.sr,data.t,id,data.left,data.right,data.loud);}};source.connect(node);node.connect(muted);
    }catch{if(!active())return;node=analyser;}
   }
   if(!active())return;play.disabled=false;connection(silent?'Ready · silent WAV analysis':'Ready · Play / analyze');
@@ -291,6 +293,6 @@ function draw(now){
  drawStudio(now);requestAnimationFrame(draw);
 }
 window.addEventListener('pagehide',()=>{stop();});
-initStudio(()=>{clearCurrent();resetLab();history=[];});initLab({targets:getTargets,a,capo,clock,inputMode:()=>mode,device:()=>$("device").value,applyClock:v=>{$('clock').value=Math.round(v);configChanged();},applyOffsets:vs=>{offsets=getTargets().map((x,i)=>vs[i]??x.offset);$('sweet').value='custom';configChanged();},resetMeter:()=>{meterEpoch++;gate.invalidate();}});labReady=true;renderStrings();renderOffsets();idle();requestAnimationFrame(draw);
+initStudio(()=>{clearCurrent();resetLab();history=[];});initLab({targets:getTargets,a,capo,clock,inputMode:()=>mode,device:()=>micIdentity?.device??$("device").value,identity:()=>micIdentity,applyClock:v=>{$('clock').value=Math.round(v);configChanged();},applyOffsets:vs=>{offsets=getTargets().map((x,i)=>vs[i]??x.offset);$('sweet').value='custom';configChanged();},resetMeter:resetAnalysisMeter});labReady=true;renderStrings();renderOffsets();idle();requestAnimationFrame(draw);
 
 if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('./sw.js').catch(()=>{});

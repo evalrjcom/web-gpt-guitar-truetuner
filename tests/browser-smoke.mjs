@@ -17,7 +17,7 @@ try{
  const choose=page.waitForEvent('filechooser');await page.locator('#audioFile').click();await (await choose).setFiles(fixture);
  const audio=page.locator('#filePlayer audio');await audio.waitFor({state:'attached'});await page.locator('#filePlay').click();
  await page.waitForFunction(()=>document.querySelector('#vocalNote').textContent==='A4',{},{timeout:20000});
- await page.waitForTimeout(1400);assert.notEqual(await page.locator('#stereoLR').textContent(),'Mono / unknown');assert.match(await page.locator('#vocalCents').textContent(),/^[+-]?[0-9]+\.[0-9] ¢$/);
+ await page.waitForTimeout(1400);assert.notEqual(await page.locator('#stereoLR').textContent(),'Mono / unknown');assert.match(await page.locator('#fftInfo').textContent(),/stereo energy/);assert.match(await page.locator('#meterCoverage').textContent(),/s measured/);await page.locator('#stereoSpectrum').uncheck();await page.waitForFunction(()=>document.querySelector('#fftInfo').textContent.includes('mono mix'));await page.locator('#stereoSpectrum').check();assert.match(await page.locator('#vocalCents').textContent(),/^[+-]?[0-9]+\.[0-9] ¢$/);
  await page.locator('#filePlay').click();await page.waitForFunction(()=>document.querySelector('#vocalCents').textContent==='— ¢');
  await page.locator('#matchMelody').click();assert.notEqual(await page.locator('#matchPitch').textContent(),'—');
  if(await page.locator('#fileSeek').isVisible()){await page.locator('#fileSeek').fill('2');}else await audio.evaluate(e=>{e.currentTime=2;});await page.locator('#filePlay').click();

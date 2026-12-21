@@ -106,3 +106,12 @@ Monophonic pitch only; dense chords/mixes and weak fundamentals can still be amb
 - P1: worker-based reference decode/feature extraction, compressed streaming decoder where supported, buffer pool and mobile CPU/memory benchmarks.
 - P2: polyphonic string identification/chord intonation; note segmentation with vibrato-aware onset, pitch center and breath/timing reports; persistent user consent-based session library; measured A/B reference EQ audition with bypass, loudness matching and non-destructive export.
 - v1.2.4 follow-up: latest Firefox headless test reported media-element decode/playback error even for valid PCM WAV. Keep successfully parsed WAV available for explicitly labeled silent playback-position analysis, with pause and seek; do not claim audible playback. Browser smoke tests use the app controls for both native and silent modes.
+
+## v1.2.5 — implemented improvement audit
+- Replaced the period-search hot loop with a local f64 WebAssembly kernel, retaining equivalent JavaScript fallback; startup/CSP failure is nonfatal. Reused bounded scratch arrays and Hann windows.
+- Continuous worklet loudness/peak accumulation with meter epochs prevents analysis backpressure and stale reset frames from corrupting meter coverage. WAV random-access and legacy capture remain frame-based.
+- Adaptive recent-window pitch search falls back to the longer frame when confidence or note continuity is insufficient.
+- Independent L/R FFT and averaged channel band energy prevent destructive interference from hiding stereo spectral energy. Pitch analysis remains monophonic.
+- Clock corrections are selected only by exact device and context sample rate. Older device-only profiles require recalibration; unmatched devices reset correction rather than inheriting a wrong clock factor.
+- Reference spectral DSP runs in a cancellable worker, reading only requested PCM windows; compressed input retains bounded full browser decode. A streaming compressed decoder, hardware calibration and conformance vectors are still outstanding.
+- Local automated suite: 35/35 test groups passed. Existing ideal harmonic fixtures retain maximum error 0.1047 cents; this is not a hardware accuracy claim. New regression tests cover WASM/JS parity, scratch aliasing, adaptive tracking, continuous sample coverage, stereo cancellation, and profile matching.

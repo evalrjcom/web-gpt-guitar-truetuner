@@ -7,11 +7,12 @@ export const bands = [
 export const db = x=>20*Math.log10(Math.max(Number.isFinite(x)?x:0,1e-8));
 // Cache Hann and twiddle tables by FFT length; bounded by supported powers of two.
 const tables=new Map();
-function table(n){if(!tables.has(n)){const win=Float64Array.from({length:n},(_,i)=>.5-.5*Math.cos(2*Math.PI*i/n)),cos=Float64Array.from({length:n/2},(_,i)=>Math.cos(-2*Math.PI*i/n)),sin=Float64Array.from({length:n/2},(_,i)=>Math.sin(-2*Math.PI*i/n));tables.set(n,{win,cos,sin});}return tables.get(n);}
+function table(n){if(!tables.has(n)){const win=Float64Array.from({length:n},(_,i)=>.5-.5*Math.cos(2*Math.PI*i/n)),cos=Float64Array.from({length:n/2},(_,i)=>Math.cos(-2*Math.PI*i/n)),sin=Float64Array.from({length:n/2},(_,i)=>Math.sin(-2*Math.PI*i/n));tables.set(n,{win,cos,sin,re:new Float64Array(n),im:new Float64Array(n),power:new Float64Array(n/2+1)});}return tables.get(n);}
 export function spectrum(input,sr){
  const n=input?.length??0;
  if(n<2||n>131072||(n&(n-1))!==0||!Number.isFinite(sr)||sr<=0)throw Error('FFT requires a power-of-two frame and a valid sampling rate.');
- const re=new Float64Array(n),im=new Float64Array(n),{win,cos,sin}=table(n);
+ // Internal FFT arrays can be reused; magnitude/waveform returned to callers remain independent.
+ const {re,im,power,win,cos,sin}=table(n);im.fill(0);
  let sum=0,squares=0,peak=0,clips=0,mean=0;
  for(let i=0;i<n;i++){
   const x=Number.isFinite(input[i])?input[i]:0;mean+=x;squares+=x*x;peak=Math.max(peak,Math.abs(x));if(Math.abs(x)>=.999)clips++;
@@ -27,7 +28,7 @@ export function spectrum(input,sr){
 
   }}
  }
- const magnitude=new Float32Array(n/2+1),power=new Float32Array(n/2+1),hzPerBin=sr/n;
+ const magnitude=new Float32Array(n/2+1),hzPerBin=sr/n;
  let sumPower=0,centroid=0,dominant=-Infinity,dominantK=0;
  for(let k=0;k<magnitude.length;k++){
   const endpoint=k===0||k===n/2;

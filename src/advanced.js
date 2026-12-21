@@ -71,24 +71,48 @@ function filter(sr,f,q,gain){
  const w=2*Math.PI*f/sr,c=Math.cos(w),s=Math.sin(w),a=s/(2*q);let b0,b1,b2,a0,a1,a2;
  if(gain){const A=10**(gain/40),z=2*Math.sqrt(A)*a;b0=A*((A+1)+(A-1)*c+z);b1=-2*A*((A-1)+(A+1)*c);b2=A*((A+1)+(A-1)*c-z);a0=(A+1)-(A-1)*c+z;a1=2*((A-1)-(A+1)*c);a2=(A+1)-(A-1)*c-z;}
  else {b0=(1+c)/2;b1=-(1+c);b2=b0;a0=1+a;a1=-2*c;a2=1-a;}
- let z1=0,z2=0;return x=>{const y=b0/a0*x+z1;z1=b1/a0*x-a1/a0*y+z2;z2=b2/a0*x-a2/a0*y;return y;};
+ b0/=a0;b1/=a0;b2/=a0;a1/=a0;a2/=a0;let z1=0,z2=0;return x=>{const y=b0*x+z1;z1=b1*x-a1*y+z2;z2=b2*x-a2*y;return y;};
 }
 const lu=e=>e>0?-0.691+10*Math.log10(e):null;
+// Chunk-streaming meter: every unique sample contributes to energy and peak,
+// including interpolation across quantum boundaries. The worklet calls push()
+// for each render quantum and only snapshots on analysis hops.
 export class Loudness {
  constructor(){this.reset();}
- reset(){this.sr=0;this.last=null;this.blocks=[];this.gates=[];this.count=0;this.sum=0;this.peak=-160;}
- update(channels,sr,t){
-  if(!Array.isArray(channels)||!channels.length||channels.length>2||!channels[0]?.length||channels.some(c=>c?.length!==channels[0].length)||!Number.isFinite(t)||!Number.isFinite(sr)||sr<8000||sr>192000)return null;
-  const n=channels[0].length;
-  if(this.sr!==sr||this.filters?.length!==channels.length||this.last!==null&&(t<=this.last||t-this.last>n/sr+.025)){
-   this.reset();this.sr=sr;this.filters=channels.map(()=>[filter(sr,1681.974,.707,4),filter(sr,38.135,.5,0)]);
-  }
-  const take=this.last===null?n:clamp(Math.round((t-this.last)*sr),0,n);this.last=t;
-  const blockN=Math.round(sr/10);
-  for(let i=n-take;i<n;i++){for(let c=0;c<channels.length;c++){const [s,h]=this.filters[c],v=h(s(Number.isFinite(channels[c][i])?channels[c][i]:0));this.sum+=v*v;}if(++this.count>=blockN){this.blocks.push(this.sum/this.count);if(this.blocks.length>30)this.blocks.shift();if(this.blocks.length>=4){const e=this.blocks.slice(-4).reduce((a,b)=>a+b,0)/4;if(e>0&&lu(e)>=-70)this.gates.push(e);if(this.gates.length>36000)this.gates.shift();}this.count=0;this.sum=0;}}
+ reset(){this.sr=0;this.last=null;this.blocks=[];this.gates=[];this.count=0;this.sum=0;this.peak=0;this.samples=0;this.integrated=null;this.dirty=false;this.filters=[];this.tail=[];}
+ valid(ch,sr){return Array.isArray(ch)&&ch.length>0&&ch.length<=2&&ch[0]?.length>0&&ch.every(c=>c?.length===ch[0].length)&&Number.isFinite(sr)&&sr>=8000&&sr<=192000;}
+ ensure(ch,sr){if(this.sr!==sr||this.filters.length!==ch.length){this.reset();this.sr=sr;this.filters=ch.map(()=>[filter(sr,1681.974,.707,4),filter(sr,38.135,.5,0)]);this.tail=ch.map(()=>({a:0,b:0,c:0,n:0}));}}
+ push(ch,sr,start=0){
+  if(!this.valid(ch,sr)||!Number.isInteger(start)||start<0||start>ch[0].length)return false;
+  this.ensure(ch,sr);const n=ch[0].length,blockN=Math.round(sr/10);
+  for(let i=start;i<n;i++){
+   for(let j=0;j<ch.length;j++){
+    const x=Number.isFinite(ch[j][i])?ch[j][i]:0,[s,h]=this.filters[j],v=h(s(x));this.sum+=v*v;
+    const q=this.tail[j];this.peak=Math.max(this.peak,Math.abs(x));
+    // 4x cubic interpolation (estimated true peak, not normative FIR).
+    if(q.n>=3){const a=q.a,b=q.b,c=q.c,d=x,A=-a+c,B=2*a-5*b+4*c-d,C=-a+3*b-3*c+d;
+     this.peak=Math.max(this.peak,Math.abs(b+(A*.25+B*.0625+C*.015625)*.5),Math.abs(b+(A*.5+B*.25+C*.125)*.5),Math.abs(b+(A*.75+B*.5625+C*.421875)*.5));}
+    q.a=q.b;q.b=q.c;q.c=x;q.n=Math.min(3,q.n+1);
+   }
+   this.samples++;
+   if(++this.count>=blockN){this.blocks.push(this.sum/this.count);if(this.blocks.length>30)this.blocks.shift();
+    if(this.blocks.length>=4){const k=this.blocks.length,e=(this.blocks[k-1]+this.blocks[k-2]+this.blocks[k-3]+this.blocks[k-4])/4;
+     if(e>0&&lu(e)>=-70){this.gates.push(e);if(this.gates.length>36000)this.gates.shift();this.dirty=true;}}
+    this.count=0;this.sum=0;
+   }
+  }return true;
+ }
+ snapshot(){
   const avg=a=>a.reduce((x,y)=>x+y,0)/a.length;
-  const rel=avg(this.gates)/10,good=this.gates.filter(x=>x>=rel);
-  this.peak=Math.max(this.peak,...channels.map(peakEstimate));
-  return {momentary:this.blocks.length>=4?lu(avg(this.blocks.slice(-4))):null,short:this.blocks.length>=30?lu(avg(this.blocks)):null,integrated:good.length?lu(avg(good)):null,peak:this.peak};
+  // Gate only when a block changes instead of scanning an hour of data every frame.
+  if(this.dirty){const rel=avg(this.gates)/10;let sum=0,n=0;for(const v of this.gates)if(v>=rel){sum+=v;n++;}this.integrated=n?lu(sum/n):null;this.dirty=false;}
+  return {momentary:this.blocks.length>=4?lu(avg(this.blocks.slice(-4))):null,short:this.blocks.length>=30?lu(avg(this.blocks)):null,integrated:this.integrated,peak:20*Math.log10(Math.max(this.peak,1e-8)),samples:this.samples,seconds:this.sr?this.samples/this.sr:0};
+ }
+ update(ch,sr,t){
+  if(!this.valid(ch,sr)||!Number.isFinite(t))return null;
+  const n=ch[0].length;
+  if(this.last!==null&&(t<=this.last||t-this.last>n/sr+.025))this.reset();
+  this.ensure(ch,sr);const take=this.last===null?n:clamp(Math.round((t-this.last)*sr),0,n);this.last=t;
+  this.push(ch,sr,n-take);return this.snapshot();
  }
 }

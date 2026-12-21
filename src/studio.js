@@ -1,11 +1,13 @@
 import {setReferencePitch,clearTake} from './lab.js';
-import {estimateForMode, note, cents, frequency} from './dsp.js';
-import {frameSizeForRate} from './capture.js';
-import {checkReferenceDuration,readWavPrefix} from './reference.js';
+import {note, cents, frequency} from './dsp.js';
+import {analyzeReference} from './reference-analysis.js';
+import {checkReferenceDuration,openWav} from './reference.js';
 import {spectrum,logProfile,normalizedBands,bands,nearestScaleMidi,vibrato} from './spectrum.js';
 const $=id=>document.getElementById(id),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const hz=v=>Number.isFinite(v)?v.toFixed(1)+' Hz':'— Hz';
 const dec=v=>Number.isFinite(v)&&v>-150?v.toFixed(1):'—';
+let stereoProfiles=null,referenceTask=null;
+function cancelReference(){if(referenceTask){referenceTask.worker.terminate();referenceTask.reject(Error('Cancelled'));referenceTask=null;}}
 let view='guitar',current=null,liveSignal=null,held=null,profile=null,reference=null,refGeneration=0,frozen=false,lastPitch=null,waterfall=[],voice=[],voiceSession=[],score={count:0,hit:0,abs:0,low:Infinity,high:-Infinity},peakHold=-160,clipped=false;
 let vocalErr=NaN,vocalGoalHz=0,vocalPhase=0,lastStrobe=0;
 function clearVocalMeter(){vocalErr=NaN;vocalGoalHz=0;$('vocalNeedle').style.opacity='0';$('vocalCents').textContent='— ¢';$('vocalStrobeStatus').textContent='Waiting for voice';}
@@ -18,10 +20,10 @@ function resetVoice(){clearVocalMeter();voice=[];voiceSession=[];score={count:0,
 export function clearLiveStudio(){
  liveSignal=null;lastPitch=null;voiceSession=[];clearVocalMeter();
  $('vocalNote').textContent='—';$('vocalFreq').textContent='— Hz';$('vocalError').textContent='— ¢';$('vibratoRate').textContent=$('vibratoDepth').textContent='—';
- if(!frozen){current=null;profile=null;$('dominant').textContent=$('centroid').textContent=$('resolution').textContent='— Hz';updateBands();}
+ if(!frozen){current=null;profile=null;stereoProfiles=null;$('dominant').textContent=$('centroid').textContent=$('resolution').textContent='— Hz';updateBands();}
  updateMeters();
 }
-export function resetStudio(){current=null;liveSignal=null;held=null;profile=null;lastPitch=null;waterfall=[];waterfallRevision++;peakHold=-160;clipped=false;frozen=false;$('freeze').textContent='Freeze';$('freeze').setAttribute('aria-pressed','false');$('dominant').textContent=$('centroid').textContent=$('resolution').textContent='— Hz';$('fftInfo').textContent='Adaptive Hann FFT · log frequency';resetVoice();updateMeters();updateBands();}
+export function resetStudio(){stereoProfiles=null;current=null;liveSignal=null;held=null;profile=null;lastPitch=null;waterfall=[];waterfallRevision++;peakHold=-160;clipped=false;frozen=false;$('freeze').textContent='Freeze';$('freeze').setAttribute('aria-pressed','false');$('dominant').textContent=$('centroid').textContent=$('resolution').textContent='— Hz';$('fftInfo').textContent='Adaptive Hann FFT · log frequency';resetVoice();updateMeters();updateBands();}
 export function initStudio(onModeChange=()=>{}){
  for(const b of document.querySelectorAll('[data-mode]'))b.onclick=()=>{
   if(view===b.dataset.mode)return;view=b.dataset.mode;document.body.dataset.view=view;
@@ -39,7 +41,7 @@ export function initStudio(onModeChange=()=>{}){
  $('resetMeter').onclick=()=>{peakHold=-160;clipped=false;updateMeters();};
  $('clearWaterfall').onclick=()=>{waterfall=[];waterfallRevision++;};
  $('range').onchange=()=>{waterfall=[];waterfallRevision++;};
- $('clearRef').onclick=()=>{refGeneration++;reference=null;setReferencePitch([]);$('referenceFile').value='';$('refStatus').textContent='Upload an isolated singer, instrument or mix. Analyzed locally.';$('refRange').textContent=$('refRms').textContent='—';updateBands();};
+ $('clearRef').onclick=()=>{refGeneration++;cancelReference();reference=null;setReferencePitch([]);$('referenceFile').value='';$('refStatus').textContent='Upload an isolated singer, instrument or mix. Analyzed locally.';$('refRange').textContent=$('refRms').textContent='—';updateBands();};
  $('referenceFile').onchange=()=>{const file=$('referenceFile').files[0];$('referenceFile').value='';if(file)loadReference(file);};
  for(const [label] of bands){const row=document.createElement('div');row.className='band-row';row.innerHTML='<span>'+label+'</span><div class="band-track"><i></i><b></b></div><strong>—</strong><small class="delta">—</small>';$('bandBalance').append(row);}
 }
@@ -56,18 +58,18 @@ function voiceUpdate(r,t){
  voiceSession.push({t,hz:r.hz});voiceSession=voiceSession.filter(p=>p.t>=t-2);
  const vib=vibrato(voiceSession);$('vibratoRate').textContent=vib?vib.rate.toFixed(1)+' Hz':'—';$('vibratoDepth').textContent=vib?'±'+vib.depth.toFixed(0)+' ¢':'—';
 }
-export function acceptStudio(spec,r,t,a){
+export function acceptStudio(spec,r,t,a,metrics){
  if(refA!==a){refA=a;resetVoice();}voiceUpdate(r,t);
  if(!spec)return;
  // Freeze affects spectrum and waterfall only; meters remain live.
  liveSignal=spec;peakHold=Math.max(peakHold,spec.peakDb);clipped ||= spec.clips>0;
  updateMeters(spec);
  if(!frozen){
-  current=spec;lastPitch=r?.hz??null;profile=logProfile(spec);
+  current=spec;lastPitch=r?.hz??null;profile=logProfile(spec);stereoProfiles=metrics?.channels??null;
   if(!held||held.length!==profile.length)held=profile.slice();else for(let i=0;i<held.length;i++)held[i]=Math.max(held[i],profile[i]);
   waterfall.push(profile);if(waterfall.length>130)waterfall.shift();waterfallRevision++;
   $('dominant').textContent=hz(spec.peakHz);$('centroid').textContent=hz(spec.centroid);$('resolution').textContent=hz(spec.hzPerBin);
-  $('fftInfo').textContent=spec.fftSize.toLocaleString()+'-point Hann FFT · '+(spec.hzPerBin*spec.fftSize/1000).toFixed(1)+' kHz sample rate'+(spec.nyquist<20000?' · Nyquist '+hz(spec.nyquist):'');updateBands();
+  $('fftInfo').textContent=spec.fftSize.toLocaleString()+'-point Hann FFT · '+(spec.hzPerBin*spec.fftSize/1000).toFixed(1)+' kHz sample rate · '+(spec.bandBasis??'mono')+(spec.nyquist<20000?' · Nyquist '+hz(spec.nyquist):'');updateBands();
  }
 }
 function updateMeters(s=liveSignal){
@@ -77,43 +79,40 @@ function updateMeters(s=liveSignal){
 }
 function updateBands(){
  const live=current&&current.bandPowers.some(p=>p>1e-12)?normalizedBands(current.bandPowers):null,ref=reference?.bands;
- const comparable=!!(current&&reference&&Math.min(current.nyquist,20000)===Math.min(reference.nyquist,20000));
+ const comparable=!!(current&&reference&&current.bandBasis!=='mono mix'&&Math.min(current.nyquist,20000)===Math.min(reference.nyquist,20000));
  const suggestions=live&&ref&&comparable?bands.map(([name,,hi],i)=>({name,delta:ref[i]-live[i],hi})).filter(x=>x.hi<=current.nyquist&&Math.abs(x.delta)>=8).sort((a,b)=>Math.abs(b.delta)-Math.abs(a.delta)).slice(0,2):[];
  $('eqAdvice').textContent=suggestions.length?suggestions.map(x=>x.name+': audition a gentle '+(x.delta>0?'boost':'cut')).join(' · ')+'. Level match first; band shares are not EQ gain values.':live&&ref&&comparable?'No large normalized band differences in this frame.':'Load a comparable reference for tonal balance suggestions.';
  [...$('bandBalance').children].forEach((row,i)=>{const v=live?.[i]??0;row.querySelector('i').style.width=v+'%';const marker=row.querySelector('b');marker.style.display=ref&&bands[i][2]<=reference.nyquist?'block':'none';marker.style.left=clamp(ref?.[i]??0,0,99.5)+'%';row.querySelector('strong').textContent=live&&bands[i][2]<=current.nyquist?v.toFixed(0)+'%':'—';const delta=row.querySelector('.delta');const diff=v-(ref?.[i]??0);delta.textContent=live&&ref&&comparable&&bands[i][2]<=current.nyquist?(diff>=0?'+':'')+diff.toFixed(0)+'pp':'—';delta.title=ref?'Reference '+ref[i].toFixed(1)+'%':'';});
 }
 async function loadReference(file){
- const id=++refGeneration;reference=null;setReferencePitch([]);updateBands();$('refRange').textContent=$('refRms').textContent='—';
+ const id=++refGeneration;cancelReference();reference=null;setReferencePitch([]);updateBands();$('refRange').textContent=$('refRms').textContent='—';
  if(!file.size||file.size>60*1024*1024){$('refStatus').textContent='Choose an audio file smaller than 60 MB.';return;}
  $('refStatus').textContent='Analyzing '+file.name+'…';let decoder;
  try{
-  // AUDIT: supported PCM files do not depend on browser metadata decoding.
-  let audio=await readWavPrefix(file);if(id!==refGeneration)return;
-  if(!audio)await checkReferenceDuration(file);if(id!==refGeneration)return;
-  const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
-  const AC=window.AudioContext||window.webkitAudioContext;if(!Offline&&!AC)throw Error('Web Audio is unavailable.');
-  // Offline decode does not claim an output-device context just to read a reference.
-  if(!audio){decoder=Offline?new Offline(1,1,48000):new AC();const bytes=await file.arrayBuffer();if(id!==refGeneration)return;audio=await decoder.decodeAudioData(bytes);}if(id!==refGeneration)return;
-  if(audio.duration>300||audio.numberOfChannels>8)throw Error('Reference exceeds supported duration or channel limit.');
-  const sr=audio.sampleRate,n=frameSizeForRate(sr),end=Math.min(audio.length,Math.floor(sr*30)),channels=Array.from({length:audio.numberOfChannels},(_,i)=>audio.getChannelData(i));
-  if(end<1024)throw Error('Reference is too short.');
-  const frames=Math.min(240,Math.max(1,Math.ceil(end/sr*8)),Math.max(1,end-n+1)),sum=new Float64Array(160),bp=Array(7).fill(0),notes=[],melody=[];
-  let rmsPower=0,count=0;
-  for(let i=0;i<frames;i++){
-   const start=Math.floor(i*Math.max(0,end-n)/Math.max(1,frames-1)),data=new Float32Array(n);
-   for(let j=0;j<n&&start+j<end;j++){let a=0;for(const ch of channels)a+=ch[start+j];data[j]=a/channels.length;}
-   const spec=spectrum(data,sr);if(spec.rmsDb>-75){
-    const p=logProfile(spec);for(let k=0;k<p.length;k++)sum[k]+=10**(p[k]/10);
-    spec.bandPowers.forEach((x,k)=>bp[k]+=x);rmsPower+=10**(spec.rmsDb/10);count++;
-    const r=estimateForMode(data,sr,'vocal');if(r){notes.push(69+12*Math.log2(r.hz/440));melody.push({t:(start+Math.min(n,end-start)/2)/sr,hz:r.hz});}
-   }
-   if(i%5===0){await new Promise(resolve=>setTimeout(resolve,0));if(id!==refGeneration)return;}
+  const wav=await openWav(file);if(id!==refGeneration)return;
+  let input;
+  if(wav){if(wav.duration>300)throw Error('Reference exceeds five minutes.');input={file};}
+  else{
+   await checkReferenceDuration(file);if(id!==refGeneration)return;
+   const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext,AC=window.AudioContext||window.webkitAudioContext;
+   if(!Offline&&!AC)throw Error('Web Audio unavailable.');
+   decoder=Offline?new Offline(1,1,48000):new AC();const audio=await decoder.decodeAudioData(await file.arrayBuffer());if(id!==refGeneration)return;
+   if(audio.duration>300||audio.numberOfChannels>8)throw Error('Reference exceeds supported duration/channel limit.');
+   const end=Math.min(audio.length,Math.floor(audio.sampleRate*30));
+   input={sr:audio.sampleRate,duration:audio.duration,channels:Array.from({length:audio.numberOfChannels},(_,i)=>audio.getChannelData(i).slice(0,end))};
   }
-  if(!count)throw Error('No usable audio above the silence threshold.');
-  setReferencePitch(melody);reference={profile:Float32Array.from(sum,v=>10*Math.log10(Math.max(v/count,1e-16))),bands:normalizedBands(bp),nyquist:sr/2};
-  $('refStatus').textContent=file.name+' · '+Math.min(30,audio.duration).toFixed(1)+' s sample · '+count+' active frames';
-  $('refRange').textContent=notes.length?note(Math.round(Math.min(...notes)))+' – '+note(Math.round(Math.max(...notes))):'No clear pitch';
-  $('refRms').textContent=(10*Math.log10(rmsPower/count)).toFixed(1)+' dBFS';updateBands();
+  const progress=p=>{if(id===refGeneration)$('refStatus').textContent='Analyzing '+file.name+' · '+Math.round(p*100)+'%';};
+  // Browser decode (compressed) remains bounded; all spectral/pitch DSP runs in
+  // a dedicated worker, and PCM is read on demand without full-file allocation.
+  let result;
+  try{const worker=new Worker(new URL('./reference-worker.js',import.meta.url),{type:'module'});
+   result=await new Promise((resolve,reject)=>{referenceTask={worker,reject};worker.onmessage=({data})=>{if(data.progress!==undefined){progress(data.progress);return;}worker.terminate();if(referenceTask?.worker===worker)referenceTask=null;data.error?reject(Error(data.error)):resolve(data.result);};worker.onerror=e=>{worker.terminate();if(referenceTask?.worker===worker)referenceTask=null;reject(Error(e.message||'Reference worker failed'));};try{worker.postMessage(input,input.channels?.map(x=>x.buffer)??[]);}catch(e){worker.terminate();if(referenceTask?.worker===worker)referenceTask=null;reject(e);}});
+  }catch(e){if(id!==refGeneration)return;if(input.channels?.some(x=>!x.byteLength))throw e;result=await analyzeReference(input,progress,()=>id!==refGeneration);}
+  if(id!==refGeneration)return;
+  setReferencePitch(result.melody);reference=result;
+  $('refStatus').textContent=file.name+' · '+result.duration.toFixed(1)+' s sample · '+result.count+' active frames · '+result.channels+' channel(s)';
+  $('refRange').textContent=result.notes.length?note(Math.round(Math.min(...result.notes)))+' – '+note(Math.round(Math.max(...result.notes))):'No clear pitch';
+  $('refRms').textContent=result.rms.toFixed(1)+' dBFS';updateBands();
  }catch(e){if(id===refGeneration)$('refStatus').textContent=e.message||'Could not decode reference.';}finally{if(decoder?.close)try{await decoder.close();}catch{}}
 }
 function canvas(el){const d=Math.min(devicePixelRatio||1,2),w=Math.max(1,el.clientWidth),h=Math.max(1,el.clientHeight);if(el.width!==Math.round(w*d)||el.height!==Math.round(h*d)){el.width=Math.round(w*d);el.height=Math.round(h*d);}const c=el.getContext('2d');c.setTransform(d,0,0,d,0,0);c.clearRect(0,0,w,h);return {c,w,h};}
@@ -133,7 +132,7 @@ function drawSpectrum(){
   if(first)return;if(fill){c.lineTo(x(Math.min(hi,nyquist)),bottom);c.lineTo(left,bottom);c.closePath();const grad=c.createLinearGradient(0,top,0,bottom);grad.addColorStop(0,'#43d8f738');grad.addColorStop(1,'#43d8f700');c.fillStyle=grad;c.fill();line(p,color,width,false,nyquist);return;}
   c.strokeStyle=color;c.lineWidth=width;c.stroke();
  }
- if($('holdPeaks').checked)line(held,'#ae94ff',1,false,current?.nyquist);line(reference?.profile,'#ffc477',1.5,false,reference?.nyquist);line(profile,'#43d8f7',2,true,current?.nyquist);
+ if($('holdPeaks').checked)line(held,'#ae94ff',1,false,current?.nyquist);line(reference?.profile,'#ffc477',1.5,false,reference?.nyquist);line(profile,'#43d8f7',2,true,current?.nyquist);if($('stereoSpectrum').checked){line(stereoProfiles?.left,'#75edac',1.5,false,current?.nyquist);line(stereoProfiles?.right,'#ff90bd',1.5,false,current?.nyquist);}
  $('specUnits').textContent=$('normalize').checked?'dB relative to each peak':'dBFS / bin';
 }
 const heatPalette=Array.from({length:256},(_,i)=>{

@@ -64,3 +64,11 @@ See [AUDIT.md](AUDIT.md) for findings, inline change locations, test results and
 
 ## v1.2.3 — audit release
 Open an audio file and click **Play / analyze**. Supported PCM/float WAV files use native sample-rate random-access analysis without a browser audio graph; compressed audio still uses Web Audio. File playback does not apply microphone clock calibration. Signal meter peak/RMS is worst-channel for stereo, while charts remain mono. Calibration is deliberately restricted to microphone readings, and device-specific profiles should be independently verified. Guitar and vocal strobe animation is visually speed-limited to reduce aliasing. See AUDIT.md for the findings and validation checklist.
+
+## v1.2.5 — practical performance and measurement improvements
+- WebAssembly f64 period-search kernel with JavaScript fallback and reusable FFT/YIN scratch memory. Recent-window analysis is adaptive for voice and high guitar notes.
+- AudioWorklet accumulates metering continuously across render quanta, independently of the pitch worker. Meter coverage identifies continuous capture vs frame-based playback/fallback.
+- Independent L/R spectrum curves and channel-energy band balance preserve anti-phase stereo information. Turn off independent spectra to reduce CPU; direct reference band deltas are then suppressed for stereo mono mixes.
+- Exact input-device and AudioContext sample-rate clock profile matching; unmatched input resets correction to 0 ppm. Recalibrate legacy profiles lacking sample-rate metadata.
+- Background reference DSP with bounded random-access PCM WAV reads; compressed references still require bounded browser decoding before the first 30 seconds are transferred for analysis.
+- Physical loopback accuracy and certified loudness/true peak compliance remain unverified. Browser clocks and microphone processing limit real-world precision; interpolated peak is an estimate.

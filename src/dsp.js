@@ -1,3 +1,4 @@
+import {lagKernel} from './kernel.js';
 // Fundamental estimation: YIN-style cumulative normalized difference,
 // followed by multi-harmonic phase advance between overlapping Hann windows.
 export const cents = (f, target) => 1200 * Math.log2(f / target);
@@ -16,7 +17,11 @@ export function targets(tuning, a, offsets, capo=0) {
   const ref=Number.isFinite(a)&&a>0?a:440, fret=Number.isFinite(capo)?Math.max(0,Math.min(12,Math.round(capo))):0;
   return notes.map((midi,i)=>{const value=offsets?.[i],offset=Number.isFinite(value)?Math.max(-50,Math.min(50,value)):0;return {midi:midi+fret,offset,hz:frequency(midi+fret,ref,offset)};});
 }
-export function estimate(input, sr, minHz=35,maxHz=1300) {
+// Reuse scratch memory synchronously; returned estimates contain no buffers.
+const scratch=new Map(),windows=new Map();
+function work(n){if(!scratch.has(n)){if(scratch.size>=12)scratch.delete(scratch.keys().next().value);scratch.set(n,{data:new Float64Array(n),diff:new Float64Array(n+2)});}return scratch.get(n);}
+function hann(n){if(!windows.has(n)){if(windows.size>=12)windows.delete(windows.keys().next().value);windows.set(n,Float64Array.from({length:n},(_,j)=>.5-.5*Math.cos(2*Math.PI*j/(n-1))));}return windows.get(n);}
+export function estimate(input, sr, minHz=35,maxHz=1300,useWasm=true) {
   const n=input?.length??0;
   if(n<1024 || !Number.isFinite(sr) || sr<8000 || !Number.isFinite(minHz) || !Number.isFinite(maxHz) || minHz<=0 || maxHz<=minHz || minHz>=sr/2) return null;
   maxHz=Math.min(maxHz,sr*.42);
@@ -27,16 +32,16 @@ export function estimate(input, sr, minHz=35,maxHz=1300) {
   rms=Math.sqrt(rms/n); if(rms<0.0006)return null;
   // Box averaging reduces high-frequency aliasing before the coarse period search.
   const step=Math.max(1,Math.floor(sr/12000)), rate=sr/step, len=Math.floor(n/step);
-  const data=new Float64Array(len);
+  const {data,diff:d}=work(len);
   for(let i=0;i<len;i++){let s=0;for(let j=0;j<step;j++)s+=input[i*step+j]-mean;data[i]=s/step;}
   const lo=Math.max(2,Math.floor(rate/maxHz)), hi=Math.min(Math.ceil(rate/minHz)+1,Math.floor(len/2)-1);
   if(hi<=lo)return null;
-  const d=new Float64Array(hi+2), span=len-hi-1;
+  const span=len-hi-1,kernel=lagKernel(data,useWasm);
   // The normalized difference at zero lag is defined as 1, not the array default 0.
   d[0]=1;
   let sum=0;
   for(let lag=1;lag<=hi+1;lag++){
-    let e=0;for(let j=0;j<span;j++){const v=data[j]-data[j+lag];e+=v*v;}
+    const e=kernel.sum(lag,span);
     sum+=e;d[lag]=sum>0?e*lag/sum:1;
   }
   let p=-1,best=lo;
@@ -66,7 +71,7 @@ export function estimate(input, sr, minHz=35,maxHz=1300) {
   // the small frequency error independently of FFT-bin spacing.
   const w=Math.floor(n*.58), hop=n-w, advance=hop/sr, candidates=[];
   // AUDIT: share one Hann window across partials; eliminates repeated trig calls.
-  const window=Float64Array.from({length:w},(_,j)=>.5-.5*Math.cos(2*Math.PI*j/(w-1)));
+  const window=hann(w);
   let maxMag=0;
   for(let h=1;h<=6 && coarse*h<sr*.42;h++){
     const omega=2*Math.PI*coarse*h/sr;
@@ -98,19 +103,30 @@ export function estimate(input, sr, minHz=35,maxHz=1300) {
   const useRefined=Number.isFinite(refined)&&Math.abs(cents(refined,coarse))<18&&!(w*coarse/sr<4&&confidence>.96);
   const hz=useRefined?refined:coarse;
   if(!Number.isFinite(hz)||hz<minHz*.98||hz>maxHz*1.02)return null;
-  return {hz,coarse,confidence,rms,peak,refined:useRefined};
+  return {hz,coarse,confidence,rms,peak,refined:useRefined,backend:kernel.backend};
 }
 // AUDIT: a long guitar window blurs fast vocal modulation. Use a recent,
  // shorter window when sufficient periods exist, and fall back to long analysis.
-export function estimateForMode(input,sr,mode='guitar'){
-  if(mode!=='vocal')return estimate(input,sr);
-  if(!input?.subarray||!Number.isFinite(sr)||sr<8000)return null;
-  const long=estimate(input,sr,60,1400);
-  // Try the newest 70 ms even when a note transition invalidates the long frame.
-  const base=long?.hz??120;
-  const length=Math.min(input.length,Math.max(1024,Math.ceil(sr*Math.max(.045,4/base))));
-  const short=estimate(input.subarray(input.length-length),sr,60,1400);
-  return short??long;
+// Try a recent fixed-size vocal window first. Low notes and ambiguous
+// frames retain the full window; avoid the previous mandatory double search.
+export function estimateForMode(input,sr,mode='guitar',previousHz=null){
+ if(!input?.length||!Number.isFinite(sr)||sr<8000)return null;
+ if(!input.subarray)return mode==='vocal'?estimate(input,sr,60,1400):estimate(input,sr);
+ if(mode!=='vocal'){
+  // High notes need fewer cycles, but verify confidence and same octave.
+  if(mode==='guitar'&&previousHz>250){
+   const size=Math.min(input.length,Math.max(2048,Math.ceil(sr*.095)));
+   const r=estimate(input.subarray(input.length-size),sr);
+   if(r&&r.confidence>.94&&r.hz>250&&Math.abs(cents(r.hz,previousHz))<150)return r;
+  }
+  return estimate(input,sr);
+ }
+ const base=previousHz>0?previousHz:120;
+ const length=Math.min(input.length,Math.max(1024,Math.ceil(sr*Math.max(.045,4/base))));
+ const short=estimate(input.subarray(input.length-length),sr,60,1400);
+ if(short&&short.confidence>=.90&&short.hz*length/sr>=4)return short;
+ const long=estimate(input,sr,60,1400);
+ return long??short;
 }
 export class PluckTracker {
   reset(){this.last=0;this.lastTime=null;this.start=null;this.attack=[];this.sustain=[];this.lastMidi=null;}
